@@ -4,7 +4,7 @@ using System.Globalization;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5ForceSave")]
-[assembly: System.Reflection.AssemblyVersion("1.8.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.8.2.0")]
 
 namespace F5ForceSave
 {
@@ -424,7 +424,7 @@ namespace F5ForceSave
         }
     }
 
-    // State that PlayerStore.SaveGame does not write but an F5 save needs: the items on the front counter,
+    // Additional F5 state includes items on the front counter,
     // the customers still waiting today, flags of the current day that PlayerStore marks ES3NonSerializable,
     // and the store state the save was made in. The values go into PlayerStore.modData only for the duration
     // of an F5 save.

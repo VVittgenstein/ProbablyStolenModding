@@ -47,13 +47,28 @@ namespace F5ForceSave
         // record was changed.
         internal static bool EnsureMarked(int slotId, string file)
         {
+            DateTime? observed;
+            return EnsureMarkedAndRead(slotId, file, out observed);
+        }
+
+        // Reuse an already marked timestamp during the same operation. After a write, the caller
+        // reads the persisted record when it needs the timestamp, because the game can skip an index write.
+        internal static bool EnsureMarkedAndRead(int slotId, string file, out DateTime? observed)
+        {
+            observed = null;
             if (slotId < 0)
                 return false;
             if (string.IsNullOrEmpty(file) || string.Equals(file, SaveFiles.Slot(slotId), StringComparison.OrdinalIgnoreCase))
             {
                 SavePreviewData preview = SaveFiles.IndexLoad<SavePreviewData>("preview_" + slotId, null);
-                if (preview == null || preview.lastSaveDateTime.Year <= 1 || Has(preview.lastSaveDateTime))
+                if (preview == null || preview.lastSaveDateTime.Year <= 1)
                     return false;
+                if (Has(preview.lastSaveDateTime))
+                {
+                    if (string.IsNullOrEmpty(file))
+                        observed = preview.lastSaveDateTime;
+                    return false;
+                }
                 preview.lastSaveDateTime = Apply(preview.lastSaveDateTime);
                 // Writes preview_<slot> and the copy kept by the Load Game screen (SaveUIManager.UpdateCacheEntry).
                 SaveFiles.RegisterSlot(slotId, preview);
@@ -67,7 +82,11 @@ namespace F5ForceSave
                 if (entry == null || !string.Equals(entry.file, file, StringComparison.OrdinalIgnoreCase))
                     continue;
                 if (Has(entry.saveDateTime))
+                {
+                    if (string.Equals(entry.file, file, StringComparison.Ordinal))
+                        observed = entry.saveDateTime;
                     return false;
+                }
                 entry.saveDateTime = Apply(entry.saveDateTime);
                 // The key that SaveFiles.SaveHistory writes; LoadHistory gives the list in the order the game keeps.
                 SaveFiles.IndexSave<List<SaveHistoryEntry>>("history_" + slotId, history);

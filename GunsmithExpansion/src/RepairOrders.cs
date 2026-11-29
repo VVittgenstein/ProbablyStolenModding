@@ -41,7 +41,7 @@ namespace GunsmithExpansion
     //   - The customer has an identifier of his own (Certificates.ClientId), as the game's appraisal customers do: the game sends away the
     //     second of two customers of one identifier (StoreClientManager.ClientGenCheck), and he used to have the gun buyers'.
     //   - Two kinds of customer. One in three also wants the gun improved and names a budget for repairs and parts together; a total over
-    //     the budget cannot be accepted (Requirements.Budget). The others only want it repaired, and no part goes on their gun
+    //     the budget is paid up to the remaining budget (final-strategy 392). The others only want it repaired, and no part goes on their gun
     //     (RepairOnlyModPatch). A gun with no gun mod window is always of the second kind.
     //   - Both kinds take the game's discount and extra charge, with the game's percentages, chances and budget changes (RepairBargain.cs):
     //     every amount of the order goes through Bargained.
@@ -67,6 +67,7 @@ namespace GunsmithExpansion
         private static readonly int[] GunsPercent = { 70, 20, 10 };
         private static readonly MethodInfo greetingEnd = AccessTools.Method(typeof(StoreClientListGun), "OnOrderGreetingEnd");
         private static bool withoutBargain;
+        private static bool withoutBudgetCap;
 
         private sealed class Planned
         {
@@ -157,7 +158,7 @@ namespace GunsmithExpansion
             {
                 GunOrderData more = CreateOrder(Certificates.PickTier(), p.Upgrade);
                 Planned q;
-                if (more == null || !TryPlan(more, out q))
+                if (!TryPlan(more, out q) || q.Upgrade != p.Upgrade)
                     break;
                 q.Party = party;
                 party.Orders.Add(more);
@@ -231,15 +232,15 @@ namespace GunsmithExpansion
             // Of three guns the second is "another" and the third "the third" or "the last"; of two the second is "another" or "the last".
             Text.GunTurn turn = left > 1 || rng.Next(2) == 0 ? (left == 1 && i == 1 ? Text.GunTurn.Third : Text.GunTurn.Another) : Text.GunTurn.Last;
             next.dialogText = Text.RepairRequest(Text.Pick(q.Gun.NameZh, q.Gun.NameEn), q.Faults, turn);
-            // The gun just paid has been taken off the budget (OnOrderAccepted): he names what is left.
-            next.dialogText += q.Upgrade ? Text.UpgradeLeft(client.GetBudget()) + (left > 1 ? Text.SharedBudget() : "") : Text.RepairOnlyRequest();
+            // RepairBudgetAcceptedPatch has already deducted the payment.
+            next.dialogText += q.Upgrade ? Text.UpgradeLeft(RemainingBudget(client)) + (left > 1 ? Text.SharedBudget() : "") : Text.RepairOnlyRequest();
             // The window's rows are of the gun just paid; it opens again with the next gun on the counter (StoreClientListGun.OnOrderGreetingEnd).
             if (NegociationUIManager.Instance != null)
                 NegociationUIManager.Instance.CloseUI();
             var first = new Dialogue();
             first.SetText(client.displayName, Text.GunDone());
-            // as the game's follow-up lines (StoreClientListGun.CreateDeliveryFollowUp)
-            first.priority = 4;
+            // Accepting while the bargain response (priority 6) is on screen must still start the next gun.
+            first.priority = 7;
             first.NextDialogue().SetText(client.displayName, next.dialogText).SetEndAction(() =>
             {
                 client.gunOrderData = next;
@@ -334,8 +335,13 @@ namespace GunsmithExpansion
 
         internal static bool IsRepairOrder(GunOrderData order)
         {
-            Planned p;
-            return order != null && order.isServiceOrder && TryPlan(order, out p);
+            return order != null && order.isServiceOrder && (TryPlan(order, out _) || order.mandatoryRequirements.Exists(Requirements.IsBudget));
+        }
+
+        private static bool HasUpgradeBudget(GunOrderData order)
+        {
+            // Older snapshots can identify an upgrade order through its persisted budget row.
+            return TryPlan(order, out Planned plan) ? plan.Upgrade : order.mandatoryRequirements.Exists(Requirements.IsBudget);
         }
 
         // TryAcceptAllMid returns the number NOT placed. Game build 26525552's OnOrderGreetingEnd tests the
@@ -400,6 +406,7 @@ namespace GunsmithExpansion
         // SERVICE_GUN_TAG and filled the stat requirements.
         internal static void OnServiceGunCreated(GunOrderData order, GameItem gun)
         {
+            bool showBudget = HasUpgradeBudget(order);
             order.mandatoryRequirements.Clear();
             order.bonusRequirements.Clear();
             Planned p;
@@ -418,7 +425,7 @@ namespace GunsmithExpansion
             Faults.Set(gun, new Dictionary<Fault, FaultState>(faults));
             Stolen.MaybeFile(gun, Stolen.RepairPercent);
             order.mandatoryRequirements.Add(Requirements.Repaired());
-            if (p != null && p.Upgrade)
+            if (showBudget)
                 order.mandatoryRequirements.Add(Requirements.Budget());
             SyncRows(order, gun);
         }
@@ -441,7 +448,7 @@ namespace GunsmithExpansion
         // The repair order of the customer at the counter whose gun this is, or null.
         internal static GunOrderData OrderOf(GameItem gun)
         {
-            if (gun == null || PlayerStore.Instance == null || PlayerStore.Instance.currentClientInstance == null)
+            if (gun == null || !PlayerStore.HasInstance || PlayerStore.Instance.currentClientInstance == null)
                 return null;
             StoreClient client = PlayerStore.Instance.currentClientInstance.GetClientBlueprint();
             GunOrderData order = client != null ? client.gunOrderData : null;
@@ -460,12 +467,11 @@ namespace GunsmithExpansion
             return client != null && client.clientIntent == StoreClient.ClientIntent.GUNSMITH && IsRepairOrder(client.gunOrderData) ? client : null;
         }
 
-        // No part goes on this customer's gun: he only wants it repaired, or the plan of the order was not kept.
+        // Only the customer's upgrade order accepts shop parts.
         internal static bool IsRepairOnly(GameItem gun)
         {
             GunOrderData order = OrderOf(gun);
-            Planned p;
-            return order != null && !(TryPlan(order, out p) && p.Upgrade);
+            return order != null && !HasUpgradeBudget(order);
         }
 
         // An amount of a repair order after the store's offer to the customer at the counter: a discount takes its percent off, an extra
@@ -480,22 +486,41 @@ namespace GunsmithExpansion
             return percent == 0 ? amount : (int)Math.Round(amount * (100 + percent) / 100.0, MidpointRounding.AwayFromZero);
         }
 
-        // The total of the customer's order against his budget (Requirements.Budget).
-        internal static int CurrentTotal(GameItem gun)
+        internal static int RemainingBudget(StoreClient client)
         {
-            GunOrderData order = OrderOf(gun);
-            return order != null ? order.GetTotalReward(gun) : 0;
+            return client != null ? Math.Max(0, client.GetBudget()) : 0;
         }
 
-        internal static bool WithinBudget(GameItem gun)
+        internal static StoreClient BudgetCustomer(GunOrderData order, GameItem gun)
         {
             StoreClient client = CurrentCustomer();
-            return client != null && OrderOf(gun) != null && CurrentTotal(gun) <= client.GetBudget();
+            return client != null && order == client.gunOrderData && HasUpgradeBudget(order)
+                && gun != null && gun.IsTag(Repair.ServiceTag) && gun == order.GetPlacedServiceGun() ? client : null;
         }
 
-        // A repair counts as a sale for the reputation (current/008 quote 22 point 70). As at a sale the
-        // game takes the amount before the bargain (BargainUIManager.GetPreBargainValue) times the customer's trade multiplier, which its
-        // discount and extra charge change (BargainUIManager.RecomputeTradeRepMultiplier), so a discount earns more reputation.
+        internal static int CapTotal(GunOrderData order, GameItem gun, int total)
+        {
+            StoreClient client = withoutBudgetCap ? null : BudgetCustomer(order, gun);
+            return client != null ? Math.Min(total, RemainingBudget(client)) : total;
+        }
+
+        // Use the same reward calculation as settlement so all row amounts and rounding agree.
+        internal static int UncappedTotal(GunOrderData order, GameItem gun)
+        {
+            bool previous = withoutBudgetCap;
+            withoutBudgetCap = true;
+            try
+            {
+                return order.GetTotalReward(gun);
+            }
+            finally
+            {
+                withoutBudgetCap = previous;
+            }
+        }
+
+        // Use the amount before bargaining, capped by the current budget on an upgrade order. The game's trade multiplier
+        // still accounts for a discount or markup. A zero budget yields zero trade reputation.
         internal static void OnOrderAccepted(GunOrderData order)
         {
             StoreClient client = CurrentCustomer();
@@ -514,8 +539,6 @@ namespace GunsmithExpansion
             }
             StoreReputation.OnItemTraded(client.clientFaction, value, value, client, true, null);
             GunsmithMod.Log("repair order traded for reputation: " + value + " before the bargain, multiplier " + client.GetTradeRepMultiplier(true));
-            if (client.useClientBudget)
-                client.ModBudget(-order.GetTotalReward(gun));
         }
 
         // After a check or a repair of a service gun: rows for the faults found, and the window shown again.
@@ -539,7 +562,7 @@ namespace GunsmithExpansion
 
         private static string TierOf(GameItem gun)
         {
-            GunDef def = Find(gun.identifier);
+            GunDef def = Find(gun?.identifier);
             return def != null ? def.Tier : "一档";
         }
 
@@ -610,6 +633,34 @@ namespace GunsmithExpansion
             foreach (KeyValuePair<Fault, FaultState> kv in faults)
                 parts.Add(kv.Key + "=" + kv.Value);
             return string.Join(",", parts.ToArray());
+        }
+    }
+
+    [HarmonyPatch(typeof(GunOrderData), nameof(GunOrderData.GetTotalReward))]
+    internal static class RepairBudgetTotalPatch
+    {
+        private static void Postfix(GunOrderData __instance, GameItem gun, ref int __result)
+        {
+            __result = RepairOrders.CapTotal(__instance, gun, __result);
+        }
+    }
+
+    [HarmonyPatch(typeof(GunOrderData), nameof(GunOrderData.OnOrderAccepted))]
+    internal static class RepairBudgetAcceptedPatch
+    {
+        [HarmonyPriority(Priority.Last)]
+        private static void Prefix(GunOrderData __instance, out (StoreClient client, int paid) __state)
+        {
+            GameItem gun = __instance.isServiceOrder ? __instance.GetPlacedServiceGun() : null;
+            StoreClient client = gun != null ? RepairOrders.BudgetCustomer(__instance, gun) : null;
+            __state = (client, client != null ? __instance.GetTotalReward(gun) : 0);
+        }
+
+        // Deduct only after the game's ModCash and before the negotiation window requests the next gun.
+        private static void Postfix((StoreClient client, int paid) __state, bool __runOriginal)
+        {
+            if (__runOriginal && __state.client != null)
+                __state.client.OverrideBudget(Math.Max(0, RepairOrders.RemainingBudget(__state.client) - __state.paid));
         }
     }
 

@@ -43,7 +43,7 @@ namespace GunsmithExpansion
 
         internal static bool Applies(GameItem source, GameItem target)
         {
-            return source != null && target != null && source.IsID("hydroreed_filter") && target.IsID("small_bottled_water") && !source.forceDisableUse
+            return source?.identifier == "hydroreed_filter" && target?.identifier == "small_bottled_water" && !source.forceDisableUse
                 && GeneralHelper.IsItemEffectivelyOwned(source) && GeneralHelper.IsItemEffectivelyOwned(target) && target.parentInventory != null;
         }
 

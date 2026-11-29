@@ -66,7 +66,7 @@ namespace GunsmithExpansion
                 return null;
             if (Find(source, target) != null)
                 return true;
-            if (source.IsID("gun_part") && Unfinished(target))
+            if (source.identifier == "gun_part" && Unfinished(target))
                 return false;
             return null;
         }
@@ -151,7 +151,7 @@ namespace GunsmithExpansion
             {
                 // Gun parts on a gun with faults left are refused (Allow) with no line: the game writes no line over a target it refuses
                 // (ItemMouseDragHandler.Drag, game 1.0.0.12), so the gray line written here until 0.7 did not show (VVittgenstein 2026-11-07 20:06, current/T-006 quote 20).
-                if (!source.IsID("screwdriver") || !source.MayTarget(target))
+                if (source.identifier != "screwdriver" || !source.MayTarget(target))
                     return null;
                 color = RenderHandler.ColorPalette.LightRed;
                 return string.Format(Text.Pick("<b>拆解</b>{0}，得到 {1} 个{2}", "<b>Take apart</b> {0} into {1} {2}"), gun, PartsFor(target), DirectoryMaster.Item("gun_part", false).name);
@@ -301,7 +301,7 @@ namespace GunsmithExpansion
                 return null;
             foreach (GameItem item in EmporiumEntry.Instance.GetAllOwnedItems(false, true))
             {
-                if (item != null && item != except && item.IsID("kotton_fabric") && HasDurability(item))
+                if (item != except && item?.identifier == "kotton_fabric" && HasDurability(item))
                     return item;
             }
             return null;
@@ -407,11 +407,11 @@ namespace GunsmithExpansion
 
         internal static GameItem FindOwned(string id, GameItem except)
         {
-            if (EmporiumEntry.Instance == null)
+            if (EmporiumEntry.Instance == null || id == null)
                 return null;
             foreach (GameItem item in EmporiumEntry.Instance.GetAllOwnedItems(false, true))
             {
-                if (item != null && item != except && item.IsID(id))
+                if (item != except && item?.identifier == id)
                     return item;
             }
             return null;

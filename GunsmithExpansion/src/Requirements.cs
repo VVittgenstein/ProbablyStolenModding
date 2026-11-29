@@ -29,6 +29,7 @@ namespace GunsmithExpansion
         // best orders (BestOrders, 0.6.2): the total of the six stats; new customers (NewCustomers): the pay row
         private const string BestTotalPrefix = "GSE_TOTAL_";
         private const string MarketPremiumPrefix = "GSE_MARKET_";
+        private const string MarketFloorMarker = "_FLOOR_";
 
         // The game's condition identifiers from worst to best (GunHelper.UpdateCurrentGunStats).
         private static readonly string[] Conditions =
@@ -84,9 +85,23 @@ namespace GunsmithExpansion
             return new GunOrderRequirement { id = MarketPremiumPrefix + percent, value = percent, isMustBeLargerThan = true };
         }
 
+        internal static GunOrderRequirement MarketPremiumWithFloor(int percent, int floorBase)
+        {
+            GunOrderRequirement row = MarketPremium(percent);
+            row.id += MarketFloorMarker + floorBase;
+            row.reward = floorBase;
+            return row;
+        }
+
         internal static bool IsMarketPremium(GunOrderRequirement r)
         {
             return r != null && r.id != null && r.id.StartsWith(MarketPremiumPrefix, StringComparison.Ordinal);
+        }
+
+        internal static bool IsMarketPremiumWithFloor(GunOrderRequirement r)
+        {
+            return IsMarketPremium(r)
+                && r.id.IndexOf(MarketFloorMarker, MarketPremiumPrefix.Length, StringComparison.Ordinal) >= 0;
         }
 
         // GunOrderRequirement.GetReward is answered by FaultRowRewardPatch; met as soon as a fault is repaired, when the order can be accepted.
@@ -95,10 +110,15 @@ namespace GunsmithExpansion
             return new GunOrderRequirement { id = RepairFeeId, value = 1, isMustBeLargerThan = true };
         }
 
-        // The order's total is within the budget of the customer at the counter (RepairOrders.WithinBudget).
+        // An informational row in the base requirements section, where the game omits the reward column.
         internal static GunOrderRequirement Budget()
         {
             return new GunOrderRequirement { id = BudgetId, value = 1, isMustBeLargerThan = true };
+        }
+
+        internal static bool IsBudget(GunOrderRequirement r)
+        {
+            return r != null && r.id == BudgetId;
         }
 
         internal static bool IsRepairFee(GunOrderRequirement r)
@@ -191,6 +211,8 @@ namespace GunsmithExpansion
 
         internal static bool IsMet(GunOrderRequirement r, GameItem item)
         {
+            if (r.id == BudgetId)
+                return true;
             if (item == null)
                 return false;
             if (r.id.StartsWith(ModelPrefix, StringComparison.Ordinal))
@@ -213,8 +235,6 @@ namespace GunsmithExpansion
                 return true;
             if (r.id.StartsWith(ConditionPrefix, StringComparison.Ordinal))
                 return ConditionRank(item) >= r.value;
-            if (r.id == BudgetId)
-                return RepairOrders.WithinBudget(item);
             if (r.id == NoFaultsId)
             {
                 foreach (FaultState s in Faults.Get(item).Values)
@@ -277,15 +297,15 @@ namespace GunsmithExpansion
                 return Text.Pick("故障全部修好", "Every fault fully repaired");
             if (r.id.StartsWith(BestTotalPrefix, StringComparison.Ordinal))
                 return string.Format(Text.Pick("六项属性总分：不低于 {0}", "Total of the six stats: at least {0}"), r.value);
+            if (IsMarketPremiumWithFloor(r))
+                return string.Format(Text.Pick("市场价，另加 {0}%（保底 {1}）", "Market price, plus {0}% (at least {1})"),
+                    r.value, GunOrderData.ApplyRewardModifiers(r.reward));
             if (r.id.StartsWith(MarketPremiumPrefix, StringComparison.Ordinal))
                 return string.Format(Text.Pick("市场价，另加 {0}%", "Market price, plus {0}%"), r.value);
             if (r.id == RepairFeeId)
                 return string.Format(Text.Pick("{0} 级维修费", "Level {0} repair fee"), Certificates.Rank());
             if (r.id == BudgetId)
-            {
-                StoreClient client = RepairOrders.CurrentCustomer();
-                return string.Format(Text.Pick("合计不超过预算 {0}", "Total within the budget of {0}"), client != null ? client.GetBudget() : 0);
-            }
+                return string.Format(Text.Pick("预算 {0}", "Budget {0}"), RepairOrders.RemainingBudget(RepairOrders.CurrentCustomer()));
             Fault fault;
             if (TryFaultRow(r, out fault))
                 return Text.FaultName(fault);
@@ -306,8 +326,6 @@ namespace GunsmithExpansion
                 return IsLegal(gun) ? Text.Pick("合法", "legal") : Text.Pick("违禁", "contraband");
             if (r.id.StartsWith(ConditionPrefix, StringComparison.Ordinal))
                 return ConditionName(ConditionRank(gun));
-            if (r.id == BudgetId)
-                return string.Format(Text.Pick("合计 {0}", "total {0}"), RepairOrders.CurrentTotal(gun));
             if (r.id == RepairedId)
             {
                 int done = 0;
@@ -330,10 +348,24 @@ namespace GunsmithExpansion
 
         internal static string Suffix(GunOrderRequirement r, bool met, GameItem gun)
         {
+            if (r.id == BudgetId)
+            {
+                GunOrderData order = RepairOrders.OrderOf(gun);
+                StoreClient client = order != null ? RepairOrders.BudgetCustomer(order, gun) : null;
+                if (client == null)
+                    return "";
+                int total = RepairOrders.UncappedTotal(order, gun);
+                bool capped = total > RepairOrders.RemainingBudget(client);
+                string label = capped ? Text.Pick("合计 {0}，按预算结算", "total {0}, capped") : Text.Pick("合计 {0}", "total {0}");
+                return ColoredSuffix(string.Format(label, total), capped ? TabletStyle.INK : TabletStyle.GREEN);
+            }
             string value = gun != null ? Current(r, gun) : null;
-            if (value == null)
-                return "";
-            return " <color=#" + ColorUtility.ToHtmlStringRGB(met ? TabletStyle.GREEN : TabletStyle.RED) + ">(" + value + ")</color>";
+            return value != null ? ColoredSuffix(value, met ? TabletStyle.GREEN : TabletStyle.RED) : "";
+        }
+
+        private static string ColoredSuffix(string value, UnityEngine.Color color)
+        {
+            return " <color=#" + ColorUtility.ToHtmlStringRGB(color) + ">(" + value + ")</color>";
         }
     }
 

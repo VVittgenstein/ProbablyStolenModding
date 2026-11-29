@@ -85,7 +85,7 @@ namespace GunsmithExpansion
                 return;
             foreach (GameItem item in EmporiumEntry.Instance.GetAllOwnedItems(false, true))
             {
-                if (item != null && item.IsID(CardId))
+                if (item?.identifier == CardId)
                     Relabel(item);
             }
         }
@@ -223,7 +223,7 @@ namespace GunsmithExpansion
                 return;
             foreach (GameItem item in __instance.parentItems)
             {
-                if (item != null && item.IsID(LincolnItems.AmmoBoxId))
+                if (item?.identifier == LincolnItems.AmmoBoxId)
                     item.SetSpriteAndShapeFromMod(GunsmithMod.ModId, LincolnItems.AmmoBoxClosed);
             }
         }

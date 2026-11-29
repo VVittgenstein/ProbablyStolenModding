@@ -27,7 +27,7 @@ namespace GunsmithExpansion
                 return;
             foreach (GameItem item in EmporiumEntry.Instance.GetAllOwnedItems(false, true))
             {
-                if (item != null && item.IsID(Id))
+                if (item?.identifier == Id)
                     return;
             }
             Sellers.Offer(DirectoryMaster.Item(Id, false));

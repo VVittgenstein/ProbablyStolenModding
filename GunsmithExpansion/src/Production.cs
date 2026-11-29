@@ -48,7 +48,7 @@ namespace GunsmithExpansion
                 return 0;
             for (int level = 1; level <= 3; level++)
             {
-                if (item.IsID(BlankIdOf(level)))
+                if (item.identifier == BlankIdOf(level))
                     return level;
             }
             return 0;
@@ -566,7 +566,7 @@ namespace GunsmithExpansion
         // What the printer may count and consume for a precision chip: everything except metal ingots below high purity.
         internal static List<GameItem> Usable(List<GameItem> items)
         {
-            return items == null ? null : items.FindAll(i => i == null || !i.IsID("metal_ingot") || IsHighPurity(i));
+            return items == null ? null : items.FindAll(i => i?.identifier != "metal_ingot" || IsHighPurity(i));
         }
 
         internal static void SyncTag(GameItem machine)

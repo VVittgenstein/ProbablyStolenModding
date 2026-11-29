@@ -294,7 +294,7 @@ namespace GunsmithExpansion
                 box.name = name;
                 box.shortDescription = text;
             }
-            else if (!box.IsTag(PackTag) && box.IsID(ParcelId) && FromLincolnArms(box))
+            else if (!box.IsTag(PackTag) && box.identifier == ParcelId && FromLincolnArms(box))
                 box.shortDescription = GoodsText(box);
             else
                 return;
@@ -306,7 +306,10 @@ namespace GunsmithExpansion
         // elsewhere names the place when a new box or bare item went somewhere other than the front counter.
         internal static bool Hand(GameItem item, Dictionary<string, GameItem> open, ref string elsewhere, string from = null)
         {
-            string id = BoxFor(item.identifier);
+            string itemId = item?.identifier;
+            if (string.IsNullOrEmpty(itemId))
+                return false;
+            string id = BoxFor(itemId);
             if (!Registered(id))
                 return HandBare(item, ref elsewhere);
             GameItem box;
@@ -437,7 +440,7 @@ namespace GunsmithExpansion
         internal static void OnBought(GameItem box, int cost)
         {
             GameInventory inside;
-            if (box == null || !box.IsID(CartonId) || !insides.TryGetValue(box, out inside))
+            if (box?.identifier != CartonId || !insides.TryGetValue(box, out inside))
                 return;
             var items = new List<GameItem>();
             long total = 0;

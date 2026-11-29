@@ -376,7 +376,9 @@ namespace GunsmithExpansion
                 // the size and pivot of the game's own portraits, taken from the clerk's
                 Sprite model = dict.GetSprite(SpriteDict.GetClerkSpriteName());
                 Vector2 pivot = model != null ? new Vector2(model.pivot.x / model.rect.width, model.pivot.y / model.rect.height) : new Vector2(0.5f, 0.5f);
-                float ppu = model != null ? model.pixelsPerUnit : own.pixelsPerUnit;
+                float ppu = model != null && model.rect.height > 0f && model.pixelsPerUnit > 0f
+                    ? own.rect.height * (model.pixelsPerUnit / model.rect.height)
+                    : own.pixelsPerUnit;
                 own.texture.filterMode = FilterMode.Point;
                 Sprite sprite = Sprite.Create(own.texture, own.rect, pivot, ppu);
                 sprite.name = portrait;

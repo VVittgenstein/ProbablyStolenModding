@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 
 namespace GunsmithExpansion
 {
@@ -10,8 +11,8 @@ namespace GunsmithExpansion
     // each, the value that ReachPercent (90%) of the guns of the type's classes reach in good condition, this mod's guns
     // and the game's own guns of those classes counted together (final-strategy 120, VVittgenstein 2026-11-04 16:08
     // and 16:23; until 0.6.1 it was 60% of this mod's guns only, and the 75th percentile for the tier three types).
-    // The game's best orders ("give me your best .22") are BestOrders', not rewritten here (final-strategy 122). The
-    // game's reward, bonus requirements and tier stay. The gang member and the two rifle mercenaries, which the filter
+    // BestOrders handles the game's best orders (final-strategy 122). Retheme keeps the tier and uses the original
+    // base reward as the floor for the market premium (final-strategy 395). The gang member and the two rifle mercenaries, which the filter
     // in Pick never picked, became customers of their own in 0.6.2 (NewCustomers), and from 0.7 TryRetheme draws those among the buyer's types. Agent's decisions: the share, the
     // types' classes and stats, the lines.
     internal static class CustomerTypes
@@ -116,12 +117,64 @@ namespace GunsmithExpansion
         // A requirement is met above its value, so each is set one below the threshold.
         internal static void Retheme(GunOrderData order, CustomerType type)
         {
+            int rawBase = Math.Max(0, order.baseReward);
             order.mandatoryRequirements.Clear();
             foreach (string stat in type.Stats)
                 order.mandatoryRequirements.Add(new GunOrderRequirement { id = stat, value = Threshold(type.Classes, stat) - 1, isMustBeLargerThan = true });
-            order.bonusRequirements.RemoveAll(r => Array.IndexOf(type.Stats, r.id) >= 0);
+            order.bonusRequirements.Clear();
+            order.bonusRequirements.Add(Requirements.MarketPremiumWithFloor(NewCustomers.PremiumPercent, rawBase));
+            order.baseReward = 0;
             order.dialogText = Text.Pick(type.Zh, type.En);
             GunsmithMod.Log("custom order for " + type.Kind + " tier " + type.Tier + ": " + type.En);
+        }
+
+        internal static GunOrderRequirement FloorRow(GunOrderData order)
+        {
+            if (order.bonusRequirements.Count != 1)
+                return null;
+            GunOrderRequirement row = order.bonusRequirements[0];
+            return Requirements.IsMarketPremiumWithFloor(row) ? row : null;
+        }
+    }
+
+    [HarmonyPatch(typeof(GunOrderData), nameof(GunOrderData.GetTotalReward))]
+    internal static class CustomerTypeTotalRewardPatch
+    {
+        private static bool Prefix(GunOrderData __instance, GameItem gun, ref int __result)
+        {
+            GunOrderRequirement row = CustomerTypes.FloorRow(__instance);
+            if (row == null)
+                return true;
+            // The game skips bonus requirements when gun is null. Use the argument for the total.
+            int floor = GunOrderData.ApplyRewardModifiers(row.reward);
+            __result = Math.Max(floor, NewCustomers.Pay(gun, row.value));
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(NegociationUIManager), "BuildGunOrder")]
+    internal static class CustomerTypeFooterRewardPatch
+    {
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var baseReward = AccessTools.DeclaredMethod(typeof(GunOrderData), nameof(GunOrderData.GetBaseReward));
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.Calls(baseReward))
+                {
+                    yield return CodeInstruction.Call(typeof(CustomerTypeFooterRewardPatch), nameof(FooterReward))
+                        .MoveLabelsFrom(instruction).MoveBlocksFrom(instruction);
+                }
+                else
+                    yield return instruction;
+            }
+        }
+
+        // The footer uses this path until the mandatory requirements are met.
+        private static int FooterReward(GunOrderData order)
+        {
+            GunOrderRequirement row = CustomerTypes.FloorRow(order);
+            return row != null ? GunOrderData.ApplyRewardModifiers(row.reward) : order.GetBaseReward();
         }
     }
 }

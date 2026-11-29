@@ -318,13 +318,13 @@ namespace GunsmithExpansion
 
         internal static bool MayUpgrade(GameItem source, GameItem box)
         {
-            return source != null && (source.IsID(ScrapId) || source.IsID(IngotId)) && IsCabinet(box)
+            return (source?.identifier == ScrapId || source?.identifier == IngotId) && IsCabinet(box)
                 && GeneralHelper.IsItemOwned(source) && GeneralHelper.IsItemOwned(box) && Unlocked(box) < SlotCount;
         }
 
         internal static void Upgrade(GameItem source, GameItem box)
         {
-            SetUnlocked(box, source.IsID(IngotId) ? SlotCount : Unlocked(box) + 1);
+            SetUnlocked(box, source.identifier == IngotId ? SlotCount : Unlocked(box) + 1);
             StartingPerkContent.ConsumeUpgradeMaterial(source);
             if (AudioManager.Instance != null)
                 AudioManager.Instance.Play2("scrap_metal_drop");
@@ -333,7 +333,7 @@ namespace GunsmithExpansion
 
         internal static string UseLine(GameItem source, GameItem box)
         {
-            return source.IsID(IngotId)
+            return source.identifier == IngotId
                 ? string.Format(Text.Pick("<b>升级</b><u>{0}</u>，解锁全部栏位", "<b>Upgrade</b> <u>{0}</u>, unlocking every slot"), box.GetDisplayName(true))
                 : string.Format(Text.Pick("<b>升级</b><u>{0}</u>，解锁一个栏位", "<b>Upgrade</b> <u>{0}</u>, unlocking a slot"), box.GetDisplayName(true));
         }

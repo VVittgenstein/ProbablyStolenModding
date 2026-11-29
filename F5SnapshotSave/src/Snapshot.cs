@@ -513,7 +513,7 @@ namespace F5SnapshotSave
         // is loaded through NewGameData.saveFile (SaveFiles.ResolveLoadFile) and is checked against its own entry in the
         // slot's history. Up to 0.5.0 every load was checked against the slot's newest save (preview_<slot>), so the
         // snapshot of an F5 save that had moved into the history was not used.
-        internal static bool BelongsToLoadedSave(PlayerStore store, StoreStation station, out string reason)
+        internal static bool BelongsToLoadedSave(PlayerStore store, StoreStation station, out string reason, DateTime? markedSaveTime = null)
         {
             reason = null;
             int day = Legacy.ParseInt(Get(DayKey), -1);
@@ -531,7 +531,13 @@ namespace F5SnapshotSave
             }
             DateTime saved;
             string which;
-            if (!LoadedSaveTime(store.saveSlotId, out saved, out which))
+            if (markedSaveTime.HasValue)
+            {
+                saved = markedSaveTime.Value;
+                string file = NewGameData.Instance != null ? NewGameData.Instance.saveFile : null;
+                which = string.IsNullOrEmpty(file) ? "slot" : file;
+            }
+            else if (!LoadedSaveTime(store.saveSlotId, out saved, out which))
                 return true;
             double seconds = Math.Abs((saved - new DateTime(ticks)).TotalSeconds);
             if (seconds > 120)

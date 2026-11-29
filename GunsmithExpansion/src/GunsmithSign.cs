@@ -169,7 +169,7 @@ namespace GunsmithExpansion
                 return false;
             foreach (GameItem item in EmporiumEntry.Instance.GetAllOwnedItems(false, true))
             {
-                if (item != null && item.IsID(Id))
+                if (item?.identifier == Id)
                     return true;
             }
             return false;

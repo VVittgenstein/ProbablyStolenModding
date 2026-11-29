@@ -159,10 +159,15 @@ namespace GunsmithExpansion
         // What the customer pays for the gun: the market price and the premium, as GunOrderData.GetBestPremium rounds.
         internal static int Pay(GameItem gun)
         {
+            return Pay(gun, PremiumPercent);
+        }
+
+        internal static int Pay(GameItem gun, int percent)
+        {
             if (gun == null)
                 return 0;
             int market = GunOrderData.GetMarketPrice(gun);
-            return market + Mathf.RoundToInt(market * PremiumPercent / 100f);
+            return market + Mathf.RoundToInt(market * percent / 100f);
         }
 
         internal static GunOrderData CreateOrder(Kind k, Want w)
@@ -203,7 +208,9 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GunOrderRequirement __instance, ref int __result)
         {
-            if (Requirements.IsMarketPremium(__instance))
+            if (Requirements.IsMarketPremiumWithFloor(__instance))
+                __result = Math.Max(__result, NewCustomers.Pay(GunOrderData.ResolveOrderGun(), __instance.value));
+            else if (Requirements.IsMarketPremium(__instance))
                 __result = NewCustomers.Pay(GunOrderData.ResolveOrderGun());
         }
     }

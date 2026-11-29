@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace GunsmithExpansion
 {
@@ -70,8 +73,6 @@ namespace GunsmithExpansion
         internal const int Value = 50;
         // The action of the contents' entries and of the contents button on every page: gse_goto_<page>, pages counted from 1 (tools/build_manual.py).
         internal const string JumpPrefix = "gse_goto_";
-
-        private static readonly HashSet<string> hooked = new HashSet<string>();
 
         internal static void Register(ModItemDirectory directory)
         {
@@ -161,6 +162,20 @@ namespace GunsmithExpansion
             return null;
         }
 
+        private sealed class OpenObservation
+        {
+            internal readonly string BookId;
+            internal PaperUI Shown;
+
+            internal OpenObservation(string bookId)
+            {
+                BookId = bookId;
+            }
+        }
+
+        [ThreadStatic]
+        private static OpenObservation activeOpen;
+
         internal static void Open(Book book)
         {
             try
@@ -171,15 +186,23 @@ namespace GunsmithExpansion
                     GunsmithMod.Warn("no book of " + book.ItemId + " is loaded (Books/" + book.BookId("zh") + ".json and the others)");
                     return;
                 }
-                // The paper interface calls this when it builds the book's window and after each rebuild, not when a hidden window is shown again
-                // (PaperBookRegistry.Open, FireOpened); it keeps a book's callbacks for the launch, so each book gets this once.
-                if (!hooked.Contains(id))
+                var observation = new OpenObservation(id);
+                OpenObservation previous = activeOpen;
+                PaperUI ui;
+                activeOpen = observation;
+                try
                 {
-                    ModHelper.OnPaperOpened(GunsmithMod.ModId, id, OnOpened);
-                    hooked.Add(id);
+                    ui = ModHelper.OpenPaper(GunsmithMod.ModId, id);
                 }
-                if (ModHelper.OpenPaper(GunsmithMod.ModId, id) == null)
+                finally
+                {
+                    activeOpen = previous;
+                }
+
+                if (ui == null)
                     GunsmithMod.Warn(id + " could not be opened");
+                else if (!ReferenceEquals(observation.Shown, ui))
+                    OnOpened(ui);
             }
             catch (Exception e)
             {
@@ -187,9 +210,19 @@ namespace GunsmithExpansion
             }
         }
 
-        private static void OnOpened(PaperUI ui)
+        internal static void OnShown(PaperUI ui)
         {
-            if (ui == null)
+            OpenObservation observation = activeOpen;
+            if (observation != null && ui?.ModId == GunsmithMod.ModId && ui.Data?.id == observation.BookId)
+                observation.Shown = ui;
+            OnOpened(ui);
+        }
+
+        internal static void OnOpened(PaperUI ui)
+        {
+            string id = ui?.Data?.id;
+            if (ui?.ModId != GunsmithMod.ModId || ui.Root == null || id == null ||
+                (!id.StartsWith("gse_manual_", StringComparison.Ordinal) && !id.StartsWith("gse_catalog_", StringComparison.Ordinal)))
                 return;
             try
             {
@@ -210,8 +243,7 @@ namespace GunsmithExpansion
         }
 
         // PaperUI.FlipTo takes the page's index from 0: it shows pageObjects[index] and writes CurrentPage + 1 in the page number
-        // (PaperUI.FlipTo, ShowPage, game 1.0.0.12). The paper interface clears these actions when it rebuilds the window (ResetBindings)
-        // and calls OnOpened again.
+        // PaperUI.ResetBindings clears these actions. Set them again after a rebuild.
         private static void AddJumps(PaperUI ui)
         {
             int pages = ui.PageCount;
@@ -269,78 +301,281 @@ namespace GunsmithExpansion
         }
     }
 
-    // The game's multi-page manual window as the books' frame (design.md section 2.3 point 2; interface-paperbook.md section 9.3, "做法 B"). The books
-    // name the game's pictures (notebook_manual, paper_buttons_close1 and the others), which the paper interface looks up in a catalog that game 1.0.0.12
-    // does not have (PaperAssets.Resolve, Resources/PaperUI/PaperAssetCatalog; interface-paperbook.md section 4.3, not yet seen in the game): the window
-    // would show a plain colour and the buttons blue squares (PaperUI.Build, BuildButton). When a book's window is built this takes the pictures of the
-    // game's window (MultiPageUIManager, whose fields are public): its background for the window, its close, zoom (WindowButton) and page buttons for
-    // the buttons of the book's chrome, matched by their actions, with the pictures those buttons swap to when pointed at and pressed (paper_buttons1
-    // to 4 and the like; read from level1 on 2026-11-07), the colour set back to white; the page number takes the colour of the game's. Without the
-    // game's window, or without a picture of it, the book keeps what the paper interface drew.
+    // The original notebook is a scene asset. The book can open while its window or sprite is unavailable.
     internal static class ManualLook
     {
+        private const string Notebook = "notebook_manual";
+        private const string FallbackLabelName = "GseManualButtonLabel";
+        private static readonly Color Paper = new Color32(234, 226, 202, 255);
+        private static readonly Color Ink = new Color32(55, 53, 65, 255);
+        private static readonly Color ButtonFill = new Color32(100, 74, 49, 255);
+        private const int SampleSize = 3;
+        private static readonly ConditionalWeakTable<Sprite, Color[]> NotebookSamples = new ConditionalWeakTable<Sprite, Color[]>();
+
         internal static void Apply(PaperUI ui)
         {
-            MultiPageUIManager game = MultiPageUIManager.Instance;
-            if (game == null || game.panel == null || ui.Root == null || ui.Data == null || ui.Data.chrome == null)
+            if (ui.Root == null || ui.Data?.chrome == null)
                 return;
-            CopyPicture(game.panel, ui.Root.GetComponent<UnityEngine.UI.Image>());
+
+            MultiPageUIManager game = MultiPageUIManager.Instance;
+            GameObject panel = game != null ? game.panel : null;
+            Image background = ui.Root.GetComponent<Image>();
+            Image picture = FindNotebook(panel, ui.Root);
+            if (background != null)
+            {
+                background.overrideSprite = null;
+                background.sprite = picture != null ? picture.sprite : null;
+                background.type = picture != null ? picture.type : Image.Type.Simple;
+                background.material = null;
+                background.color = picture != null ? Color.white : Paper;
+                background.canvasRenderer?.SetColor(Color.white);
+            }
+            if (picture == null)
+            {
+                panel = null;
+                game = null;
+            }
+
+            PaperElementData pageNumber = ui.Data.chrome.Find(e => e?.action == "page_indicator");
+            PaperUI.Binding indicator = pageNumber != null ? ui.GetBinding(pageNumber) : null;
+            TMP_FontAsset font = indicator?.text != null ? indicator.text.font : null;
+            if (indicator?.text != null)
+                indicator.text.color = Ink;
+
             foreach (PaperElementData element in ui.Data.chrome)
             {
-                PaperUI.Binding binding = element != null ? ui.GetBinding(element) : null;
-                if (binding == null)
+                if (element == null)
                     continue;
+                PaperUI.Binding binding = ui.GetBinding(element);
+                if (binding?.button == null || binding.image == null)
+                    continue;
+                string nativeSprite = picture != null ? element.sprite : null;
                 switch (element.action)
                 {
                     case "close":
-                        CopyButton(Child(game.panel, "CloseButton"), binding);
+                        ApplyButton(Child(panel, "CloseButton"), binding, nativeSprite, "×", font);
                         break;
                     case "zoom":
-                        CopyButton(Child(game.panel, "WindowButton"), binding);
+                        ApplyButton(Child(panel, "WindowButton"), binding, nativeSprite, "+", font);
                         break;
                     case "flip_left":
-                        CopyButton(game.buttonLeft, binding);
+                        ApplyButton(game != null ? game.buttonLeft : null, binding, nativeSprite, "<", font);
                         break;
                     case "flip_right":
-                        CopyButton(game.buttonRight, binding);
-                        break;
-                    case "page_indicator":
-                        if (binding.text != null && game.pageNumberText != null)
-                            binding.text.color = game.pageNumberText.color;
+                        ApplyButton(game != null ? game.buttonRight : null, binding, nativeSprite, ">", font);
                         break;
                 }
             }
         }
 
+        private static Image FindNotebook(GameObject panel, GameObject root)
+        {
+            Image picture = panel != null ? panel.GetComponent<Image>() : null;
+            if (IsLightNotebook(picture))
+                return picture;
+
+            foreach (Image other in Resources.FindObjectsOfTypeAll<Image>())
+            {
+                if (other != picture && other.gameObject.scene.isLoaded &&
+                    !other.gameObject.name.StartsWith("paper_", StringComparison.Ordinal) &&
+                    !other.transform.IsChildOf(root.transform) && IsLightNotebook(other))
+                    return other;
+            }
+            return null;
+        }
+
+        private static bool IsLightNotebook(Image image)
+        {
+            if (image == null || image.sprite == null || image.sprite.name != Notebook || image.overrideSprite != image.sprite || image.color.a < 0.99f)
+                return false;
+
+            Color[] samples = NotebookSamples.GetValue(image.sprite, SampleNotebook);
+            float inkLuminance = Luminance(Ink);
+            foreach (Color paper in samples)
+            {
+                if (paper.a < 0.99f || (Luminance(paper * image.color) + 0.05f) / (inkLuminance + 0.05f) < 4.5f)
+                    return false;
+            }
+            return samples.Length > 0;
+        }
+
+        // The center samples describe the writing area. Cache the sprite colors so the current UI tint can be checked on each opening.
+        private static Color[] SampleNotebook(Sprite sprite)
+        {
+            try
+            {
+                Texture2D texture = sprite.texture;
+                Rect rect = sprite.textureRect;
+                if (texture == null || rect.width <= 0f || rect.height <= 0f)
+                    return Array.Empty<Color>();
+
+                Vector2 size = rect.size * 0.2f;
+                var area = new Rect(rect.center - size * 0.5f, size);
+                if (!texture.isReadable)
+                    return ReadNotebookOnGpu(texture, area);
+
+                var colors = new Color[SampleSize * SampleSize];
+                for (int y = 0; y < SampleSize; y++)
+                {
+                    int py = Mathf.FloorToInt(area.y + (y + 0.5f) * area.height / SampleSize);
+                    for (int x = 0; x < SampleSize; x++)
+                    {
+                        int px = Mathf.FloorToInt(area.x + (x + 0.5f) * area.width / SampleSize);
+                        colors[y * SampleSize + x] = texture.GetPixel(px, py);
+                    }
+                }
+                return colors;
+            }
+            catch (UnityException)
+            {
+                return Array.Empty<Color>();
+            }
+        }
+
+        private static Color[] ReadNotebookOnGpu(Texture2D texture, Rect area)
+        {
+            RenderTexture previous = RenderTexture.active;
+            bool previousSrgb = GL.sRGBWrite;
+            RenderTexture target = null;
+            Texture2D pixels = null;
+            try
+            {
+                target = RenderTexture.GetTemporary(SampleSize, SampleSize, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                pixels = new Texture2D(SampleSize, SampleSize, TextureFormat.RGBA32, false);
+                GL.sRGBWrite = QualitySettings.activeColorSpace == ColorSpace.Linear && target.sRGB;
+                Graphics.Blit(texture, target,
+                    new Vector2(area.width / texture.width, area.height / texture.height),
+                    new Vector2(area.x / texture.width, area.y / texture.height));
+                RenderTexture.active = target;
+                pixels.ReadPixels(new Rect(0, 0, SampleSize, SampleSize), 0, 0, false);
+                return pixels.GetPixels();
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                GL.sRGBWrite = previousSrgb;
+                if (target != null)
+                    RenderTexture.ReleaseTemporary(target);
+                if (pixels != null)
+                    UnityEngine.Object.Destroy(pixels);
+            }
+        }
+
+        private static float Luminance(Color color)
+        {
+            Color linear = color.linear;
+            return 0.2126f * linear.r + 0.7152f * linear.g + 0.0722f * linear.b;
+        }
+
         private static GameObject Child(GameObject parent, string name)
         {
-            Transform child = parent.transform.Find(name);
+            Transform child = parent != null ? parent.transform.Find(name) : null;
             return child != null ? child.gameObject : null;
         }
 
-        private static bool CopyPicture(GameObject from, UnityEngine.UI.Image to)
+        private static void ApplyButton(GameObject source, PaperUI.Binding binding, string spriteName, string glyph, TMP_FontAsset font)
         {
-            UnityEngine.UI.Image picture = from != null ? from.GetComponent<UnityEngine.UI.Image>() : null;
-            if (picture == null || picture.sprite == null || to == null)
-                return false;
-            to.sprite = picture.sprite;
-            to.type = picture.type;
-            to.color = Color.white;
-            return true;
-        }
+            Image picture = source != null ? source.GetComponent<Image>() : null;
+            Sprite sprite = picture != null ? picture.sprite : null;
+            if (sprite == null && !string.IsNullOrEmpty(spriteName))
+            {
+                foreach (Image other in Resources.FindObjectsOfTypeAll<Image>())
+                {
+                    if (other.gameObject.scene.isLoaded && other.sprite != null && other.sprite.name == spriteName &&
+                        other.GetComponentInParent<MultiPageUIManager>(true) != null)
+                    {
+                        picture = other;
+                        sprite = other.sprite;
+                        break;
+                    }
+                }
+            }
 
-        private static void CopyButton(GameObject from, PaperUI.Binding to)
-        {
-            if (!CopyPicture(from, to.image))
+            Transform existing = binding.image.transform.Find(FallbackLabelName);
+            binding.image.overrideSprite = null;
+            binding.image.material = null;
+            binding.image.sprite = sprite;
+            binding.image.type = sprite != null ? picture.type : Image.Type.Simple;
+            binding.image.color = sprite != null ? Color.white : ButtonFill;
+            Button original = sprite != null ? picture.GetComponent<Button>() : null;
+            if (original != null)
+            {
+                binding.button.colors = original.colors;
+                binding.button.spriteState = original.spriteState;
+                binding.button.transition = original.transition;
+            }
+            else
+            {
+                binding.button.colors = ColorBlock.defaultColorBlock;
+                binding.button.spriteState = default(SpriteState);
+                binding.button.transition = Selectable.Transition.ColorTint;
+            }
+
+            if (sprite != null)
+            {
+                if (existing != null)
+                    existing.gameObject.SetActive(false);
                 return;
-            UnityEngine.UI.Button button = from.GetComponent<UnityEngine.UI.Button>();
-            if (button == null || to.button == null)
-                return;
-            to.button.colors = button.colors;
-            to.button.spriteState = button.spriteState;
-            to.button.transition = button.transition;
+            }
+
+            TextMeshProUGUI label;
+            if (existing == null)
+            {
+                var host = new GameObject(FallbackLabelName, typeof(RectTransform));
+                var rect = (RectTransform)host.transform;
+                rect.SetParent(binding.image.transform, false);
+                rect.anchorMin = Vector2.zero;
+                rect.anchorMax = Vector2.one;
+                rect.offsetMin = rect.offsetMax = Vector2.zero;
+                label = host.AddComponent<TextMeshProUGUI>();
+                label.alignment = TextAlignmentOptions.Center;
+                label.raycastTarget = false;
+                label.richText = false;
+                label.enableWordWrapping = false;
+                label.enableAutoSizing = true;
+                label.fontSizeMin = 6f;
+                label.fontSizeMax = 40f;
+                label.color = Paper;
+            }
+            else
+            {
+                label = existing.GetComponent<TextMeshProUGUI>();
+                label.gameObject.SetActive(true);
+            }
+            if (font != null)
+                label.font = font;
+            label.text = glyph;
         }
     }
+
+    [HarmonyPatch(typeof(PaperUI), nameof(PaperUI.Show))]
+    internal static class ManualShowPatch
+    {
+        private static void Postfix(PaperUI __instance)
+        {
+            Manual.OnShown(__instance);
+        }
+    }
+
+    [HarmonyPatch(typeof(PaperUI), "Rebuild")]
+    internal static class ManualRebuildPatch
+    {
+        private static void Postfix(PaperUI __instance)
+        {
+            Manual.OnOpened(__instance);
+        }
+    }
+
+    [HarmonyPatch(typeof(PaperUI), "HandleAction")]
+    internal static class ManualZoomPatch
+    {
+        private static void Postfix(PaperUI __instance, string action)
+        {
+            if (action == "zoom")
+                Manual.OnOpened(__instance);
+        }
+    }
+
 
     // Invoked by the game's new-game hook after the starting items are in place.
     internal static class ManualStartHook

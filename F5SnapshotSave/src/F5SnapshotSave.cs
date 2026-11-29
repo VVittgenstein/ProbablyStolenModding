@@ -5,7 +5,7 @@ using System.Reflection;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5SnapshotSave")]
-[assembly: System.Reflection.AssemblyVersion("0.8.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.8.2.0")]
 
 namespace F5SnapshotSave
 {
@@ -517,7 +517,7 @@ namespace F5SnapshotSave
                     Snapshot.ClearKeys();
                     return;
                 }
-                MarkLoadedSave(store);
+                DateTime? markedSaveTime = MarkLoadedSave(store);
                 if (legacy.FrontCounterRestored)
                     PendingShowFrontArea = true;
                 if (store.storeState == PlayerStore.StoreState.OPEN)
@@ -531,7 +531,7 @@ namespace F5SnapshotSave
                 if (snapshotPresent)
                 {
                     string reason;
-                    if (!Snapshot.BelongsToLoadedSave(store, station, out reason))
+                    if (!Snapshot.BelongsToLoadedSave(store, station, out reason, markedSaveTime))
                         UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "snapshot not used: " + reason);
                     else
                     {
@@ -581,20 +581,24 @@ namespace F5SnapshotSave
         }
 
         // 0.7.0: the loaded save holds F5 data; its record in the save index gets the mark if it has none (QuickMark).
-        private static void MarkLoadedSave(PlayerStore store)
+        private static DateTime? MarkLoadedSave(PlayerStore store)
         {
             try
             {
                 NewGameData data = NewGameData.Instance;
                 int slot = data != null ? data.saveSlot : store.saveSlotId;
                 string file = data != null ? data.saveFile : null;
-                if (QuickMark.EnsureMarked(slot, file))
+                DateTime? marked;
+                if (QuickMark.EnsureMarkedAndRead(slot, file, out marked))
                     UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "marked the loaded F5 save as an F5 save in the save index: slot " + slot + ", " + (string.IsNullOrEmpty(file) ? "the slot file" : file));
+                if (slot == store.saveSlotId)
+                    return marked;
             }
             catch (Exception e)
             {
                 UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "marking the loaded F5 save in the save index failed: " + e);
             }
+            return null;
         }
     }
 

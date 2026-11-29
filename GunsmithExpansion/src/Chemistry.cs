@@ -185,7 +185,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __instance, GameItem gameItem, ref bool __result)
         {
-            if (!__result || gameItem == null || !gameItem.IsID(Reloader.PropellantId))
+            if (!__result || gameItem?.identifier != Reloader.PropellantId)
                 return;
             string id = __instance.identifier;
             if (id == "desperateAddict" || id == "wornOutSpacer" || id == "upperLevelHedonist")
@@ -240,7 +240,7 @@ namespace GunsmithExpansion
                 GameItem propellant = null;
                 foreach (GameItem item in MachineProgressHelper.GetItemsToConsume(chip, tray))
                 {
-                    if (item != null && item.IsID(Reloader.PropellantId))
+                    if (item?.identifier == Reloader.PropellantId)
                     {
                         propellant = item;
                         break;

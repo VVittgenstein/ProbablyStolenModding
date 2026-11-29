@@ -95,7 +95,7 @@ namespace GunsmithExpansion
 
         internal static bool Applies(GameItem source, GameItem target)
         {
-            return source != null && target != null && source.IsID("welder") && target.IsID("metal_ingot") && !source.forceDisableUse
+            return source?.identifier == "welder" && target?.identifier == "metal_ingot" && !source.forceDisableUse
                 && GeneralHelper.IsItemEffectivelyOwned(source) && GeneralHelper.IsItemEffectivelyOwned(target) && target.parentInventory != null;
         }
 

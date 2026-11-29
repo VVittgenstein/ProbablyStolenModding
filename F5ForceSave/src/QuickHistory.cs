@@ -161,12 +161,17 @@ namespace F5ForceSave
         {
             try
             {
-                if (QuickMark.EnsureMarked(slotId, null))
+                DateTime? marked;
+                if (QuickMark.EnsureMarkedAndRead(slotId, null, out marked))
                     UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "the F5 save of slot " + slotId + " had no mark; it was added afterwards");
-                SavePreviewData preview = SaveFiles.IndexLoad<SavePreviewData>("preview_" + slotId, null);
-                if (preview == null || preview.lastSaveDateTime.Year <= 1)
-                    return;
-                SaveDetails.Add(preview.lastSaveDateTime, details);
+                if (!marked.HasValue)
+                {
+                    SavePreviewData preview = SaveFiles.IndexLoad<SavePreviewData>("preview_" + slotId, null);
+                    if (preview == null || preview.lastSaveDateTime.Year <= 1)
+                        return;
+                    marked = preview.lastSaveDateTime;
+                }
+                SaveDetails.Add(marked.Value, details);
             }
             catch (Exception e)
             {
@@ -179,16 +184,31 @@ namespace F5ForceSave
         internal static bool FindLastQuick(int slotId, out string file)
         {
             file = null;
-            HashSet<long> legacy = LoadLegacy();
             SavePreviewData preview = SaveUIManager.GetPreview(slotId);
-            if (preview != null && IsQuick(preview.lastSaveDateTime, legacy))
-                return true;
+            HashSet<long> legacy = null;
+            if (preview != null)
+            {
+                if (QuickMark.Has(preview.lastSaveDateTime))
+                    return true;
+                legacy = LoadLegacy();
+                if (legacy.Contains(Seconds(preview.lastSaveDateTime)))
+                    return true;
+            }
             List<SaveHistoryEntry> history = SaveFiles.LoadHistory(slotId);
             if (history == null)
                 return false;
             foreach (SaveHistoryEntry entry in history)
             {
-                if (entry != null && IsQuick(entry.saveDateTime, legacy))
+                if (entry == null)
+                    continue;
+                if (QuickMark.Has(entry.saveDateTime))
+                {
+                    file = entry.file;
+                    return true;
+                }
+                if (legacy == null)
+                    legacy = LoadLegacy();
+                if (legacy.Contains(Seconds(entry.saveDateTime)))
                 {
                     file = entry.file;
                     return true;
@@ -199,7 +219,7 @@ namespace F5ForceSave
 
         internal static bool IsQuick(DateTime saved)
         {
-            return IsQuick(saved, LoadLegacy());
+            return QuickMark.Has(saved) || LoadLegacy().Contains(Seconds(saved));
         }
 
         internal static bool IsQuick(DateTime saved, HashSet<long> legacy)
