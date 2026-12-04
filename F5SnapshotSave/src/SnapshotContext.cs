@@ -171,8 +171,13 @@ namespace F5SnapshotSave
         {
             if (!knownPaths.ContainsKey(root))
                 knownPaths[root] = new KeyValuePair<SnapshotField, List<SnapshotField>>(holder, prefix);
-            foreach (SnapshotField f in PathFields(root.GetType()))
+            Type rootType = root.GetType();
+            bool builtIn = rootType == typeof(PlayerStore) || rootType == typeof(StoreClientManager)
+                || rootType == typeof(StoreStation) || rootType == typeof(EmporiumEntry);
+            foreach (SnapshotField f in PathFields(rootType))
             {
+                if (builtIn && (f.IsValueType || f.FieldTypeName == "System.String"))
+                    continue;
                 object v;
                 try
                 {
@@ -260,7 +265,7 @@ namespace F5SnapshotSave
                 return true;
             }
             holder = FindStaticHolder(o);
-            chain = new List<SnapshotField>();
+            chain = holder == null ? null : new List<SnapshotField>();
             return holder != null;
         }
 
@@ -277,29 +282,30 @@ namespace F5SnapshotSave
             if (entry == null)
                 return;
             var seen = new HashSet<object>(ReferenceComparer.Instance);
+            var stack = new Stack<GraphNodeStorage>();
             try
             {
                 foreach (GameItem item in entry.GetAllItems())
-                    Walk(item, seen);
+                    Walk(item, seen, stack);
             }
             catch (Exception e)
             {
                 UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "listing the store items failed: " + e.Message);
             }
-            Walk(entry.soldElement, seen);
-            Walk(entry.hirelingInv, seen);
-            Walk(entry.cassettePlayerElement, seen);
-            Walk(entry.trashcan, seen);
-            Walk(entry.dossier, seen);
-            Walk(entry.frontInvinvElement, seen);
-            Walk(entry.backInvinvElement, seen);
+            Walk(entry.soldElement, seen, stack);
+            Walk(entry.hirelingInv, seen, stack);
+            Walk(entry.cassettePlayerElement, seen, stack);
+            Walk(entry.trashcan, seen, stack);
+            Walk(entry.dossier, seen, stack);
+            Walk(entry.frontInvinvElement, seen, stack);
+            Walk(entry.backInvinvElement, seen, stack);
         }
 
-        private void Walk(GraphNodeStorage node, HashSet<object> seen)
+        private void Walk(GraphNodeStorage node, HashSet<object> seen, Stack<GraphNodeStorage> stack)
         {
             if (node == null)
                 return;
-            var stack = new Stack<GraphNodeStorage>();
+            stack.Clear();
             stack.Push(node);
             while (stack.Count > 0)
             {

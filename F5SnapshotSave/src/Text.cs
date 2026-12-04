@@ -12,7 +12,7 @@ namespace F5SnapshotSave
             return locale != null ? locale.Identifier.Code : null;
         }
 
-        private static string T(string zh, string en, string ru)
+        internal static string T(string zh, string en, string ru)
         {
             string code = LanguageCode();
             if (code != null && code.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
@@ -160,32 +160,71 @@ namespace F5SnapshotSave
                 "Если включено, при выходе в главное меню или из игры в магазине сначала делается сохранение F5: на экране загрузки оно помечено «| F5», " + key + " загружает его, и оно учитывается в числе хранимых сохранений F5.");
         }
 
-        internal static string LoadWarningTitle()
+        internal static string SoldLoadLabel()
         {
-            return T("读档异常",
-                "Incomplete load",
-                "Загрузка не завершена");
+            return T("已售物品读档与开门加速",
+                "Faster sold-item load and opening",
+                "Ускорение загрузки и открытия для проданного");
         }
 
-        internal static string LoadWarning()
+        internal static string SoldLoadTooltip()
         {
-            return T("本次读档未能完整完成（可能由存档异常或其他 Mod 报错中断）。\n为避免损坏原存档，已暂停本次会话的存档与删档操作。\n请返回主菜单重新读档，或重启游戏。",
-                "This load did not complete properly (a save issue or another mod error may have interrupted it).\nSaving and save deletion are blocked to protect your original save.\nReturn to the main menu and load again, or restart the game.",
-                "Загрузка сохранения завершилась не полностью (возможна ошибка файла или другого мода).\nСохранение и удаление заблокированы для защиты исходных файлов.\nВернитесь в главное меню и загрузите сохранение снова или перезапустите игру.");
+            return T("勾选时，在售出大量物品时加速读档恢复已售物品记录、单次多件出售登记与次日开门结算，不改变任何存档内容或结算结果。取消勾选后按游戏原版方式处理。点“{Apply}”后生效，不需要重启游戏。",
+                "When on, speeds up restoring sold items on load, recording multi-item sales, and next-day shop opening when many items have been sold, without changing save files or game outcomes. When off, uses the game's original handling. Takes effect after \"{Apply}\", without a restart.",
+                "Если включено, ускоряет восстановление проданных предметов при загрузке, запись групповых продаж и расчёт при открытии магазина на следующий день при большом числе продаж без изменения файлов сохранений и игровых результатов. Если выключено, используется исходная обработка игры. Действует после «{Apply}», без перезапуска.").Replace("{Apply}", ApplyName());
         }
 
-        internal static string PreloadWarningTitle()
+        internal static string SoldCompactLabel()
         {
-            return T("无法读取所选存档",
-                "Cannot load selected save",
-                "Не удалось загрузить сохранение");
+            return T("已售物品存档体积精简",
+                "Compact sold-item save data",
+                "Сжатие данных о проданных предметах");
         }
 
-        internal static string PreloadWarning()
+        internal static string SoldCompactTooltip()
         {
-            return T("所选存档文件缺失或已损坏，本次读档已取消。\n当前游戏状态与其余存档未被改动。",
-                "The selected save file is missing or damaged, so loading was cancelled.\nYour current state and other save files were not changed.",
-                "Выбранный файл сохранения отсутствует или повреждён, загрузка отменена.\nТекущее состояние игры и остальные сохранения не изменены.");
+            return T("勾选时，在已售物品数据较大时精简其中的默认标签字段以减小存档体积，校验还原完全一致后才会替换，不改变物品数据，关闭或卸载本 Mod 后游戏原版仍可直接读取。取消勾选后按游戏原版方式写入。点“{Apply}”后生效，不需要重启游戏。",
+                "When on, omits default tag fields in large sold-item save data to reduce save file size, replacing the text only after verifying an identical round-trip; item data stays unchanged and vanilla saves remain directly readable if disabled or uninstalled. When off, writes the game's original format. Takes effect after \"{Apply}\", without a restart.",
+                "Если включено, при большом объёме данных о проданных предметах опускает поля тегов со значениями по умолчанию для уменьшения файла сохранения, выполняя замену только после проверки точного совпадения; данные предметов не меняются, и обычная игра читает сохранение напрямую даже после отключения или удаления мода. Если выключено, используется исходный формат игры. Действует после «{Apply}», без перезапуска.").Replace("{Apply}", ApplyName());
+        }
+
+        internal static string EntryOptionsLabel()
+        {
+            return T("进店跳过未改动设置重复写盘",
+                "Skip unchanged settings writes on load",
+                "Пропуск повторной записи настроек при входе");
+        }
+
+        internal static string EntryOptionsTooltip()
+        {
+            return T("勾选时，进入店铺且音量、画面与按键设置均与已保存记录一致时，跳过进店时的重复磁盘写入，保留全部画面与音频应用效果；在游戏选项中点击应用时仍照常保存。取消勾选后按游戏原版方式写盘。点“{Apply}”后生效，不需要重启游戏。",
+                "When on, skips redundant disk writes on entering the shop when audio, display, and key bind settings already match the saved file, while keeping all runtime audio and display effects; applying changes in the game options still writes normally. When off, uses the game's original writes. Takes effect after \"{Apply}\", without a restart.",
+                "Если включено, при входе в магазин пропускает повторную запись на диск, если настройки звука, экрана и клавиш уже совпадают с сохранённым файлом, сохраняя все эффекты звука и экрана; применение изменений в настройках игры по-прежнему сохраняется как обычно. Если выключено, используется исходная запись игры. Действует после «{Apply}», без перезапуска.").Replace("{Apply}", ApplyName());
+        }
+
+        internal static string GridSlotsLabel()
+        {
+            return T("仓库槽位查询零拷贝加速",
+                "Faster inventory slot lookups",
+                "Ускорение поиска слотов инвентаря");
+        }
+
+        internal static string GridSlotsTooltip()
+        {
+            return T("勾选时，在查询仓库格子槽位与遍历容器子项时减少多余的整表复制，降低大量物品时的卡顿与内存分配，不改变物品排列或逻辑结果。取消勾选后按游戏原版方式处理。点“{Apply}”后生效，不需要重启游戏。",
+                "When on, reduces redundant full-list copies during inventory slot lookups and container scans to cut stutters and memory allocation with many items, without changing item layout or game logic. When off, uses the game's original handling. Takes effect after \"{Apply}\", without a restart.",
+                "Если включено, уменьшает лишние копирования полных списков при поиске слотов и обходе контейнеров, снижая подтормаживания и выделение памяти при большом числе предметов без изменения расположения предметов и игровой логики. Если выключено, используется исходная обработка игры. Действует после «{Apply}», без перезапуска.").Replace("{Apply}", ApplyName());
+        }
+
+        internal static string ShutterMoving()
+        {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("卷帘门正在移动，停稳后再存档。",
+                "Wait until the shutter stops moving before saving.",
+                "Дождитесь остановки ворот перед сохранением.");
+            return T("卷帘门正在移动，停稳后再按 {key}。",
+                "Wait until the shutter stops moving, then press {key}.",
+                "Дождитесь остановки ворот и нажмите {key}.").Replace("{key}", SaveKey.Name());
         }
 
         internal static string NoKey() { return T("无", "None", "Нет"); }

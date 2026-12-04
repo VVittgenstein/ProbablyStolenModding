@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Globalization;
 
 namespace F5ForceSave
 {
@@ -181,6 +182,57 @@ namespace F5ForceSave
         private static bool pending;
         private static string pendingNote;
 
+        private static long generation;
+        private static int targetSlot = -1, departureScene;
+        private static string targetFile;
+        private static bool crossing, leftOrigin;
+        private static EmporiumEntry origin;
+
+        internal static void Reset()
+        {
+            generation++;
+            pending = false;
+            pendingNote = null;
+            targetSlot = -1;
+            targetFile = null;
+            crossing = leftOrigin = false;
+            origin = null;
+        }
+
+        internal static void SceneLeft(UnityEngine.SceneManagement.Scene scene)
+        {
+            if (scene.name != StoreScene) return;
+            if (crossing && !leftOrigin && scene.handle == departureScene) { leftOrigin = true; return; }
+            Reset();
+        }
+
+        private static long BeginRequest(int slot, string file, string note)
+        {
+            Reset();
+            pending = true;
+            targetSlot = slot;
+            targetFile = file;
+            pendingNote = note;
+            origin = EmporiumEntry.Instance;
+            return generation;
+        }
+
+        private static void StartRequest(UnityEngine.MonoBehaviour host, PlayerStore store, int slot, string file, string note)
+        {
+            long request = BeginRequest(slot, file, note);
+            try { host.StartCoroutine(LoadAtEndOfFrame(store, slot, file, request)); }
+            catch { if (request == generation) Reset(); throw; }
+        }
+
+        private static string TakeNote(EmporiumEntry entry, int slot, string file)
+        {
+            if (!crossing || ReferenceEquals(entry, origin)) return null;
+            string note = entry != null && slot == targetSlot &&
+                string.Equals(targetFile ?? "", file ?? "", StringComparison.OrdinalIgnoreCase) ? pendingNote : null;
+            Reset();
+            return note;
+        }
+
         internal static bool Pending
         {
             get { return pending; }
@@ -189,16 +241,17 @@ namespace F5ForceSave
         // host runs the coroutine; it has to survive the scene change.
         internal static void TryLoad(UnityEngine.MonoBehaviour host)
         {
-            if (pending || (!LoadIntegrity.Failed && (LoadIntegrity.BlockWrites || LoadIntegrity.ReadyEntry == null)))
+            if (pending)
                 return;
-            if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != StoreScene || (!PlayerStore.HasInstance && !LoadIntegrity.Failed) || NewGameData.Instance == null)
+            if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != StoreScene || !PlayerStore.HasInstance || NewGameData.Instance == null)
                 return;
-            if (StoreUIManager.IsAnyTyping() || QuickSave.InProgress || (ExitSave.Leaving && !LoadIntegrity.Failed))
+            if (StoreUIManager.IsAnyTyping() || QuickSave.InProgress || ExitSave.Leaving)
                 return;
 
-            PlayerStore store = PlayerStore.HasInstance ? PlayerStore.Instance : null;
-            int slot = LoadIntegrity.CurrentSlot(store);
-            if (slot < 0)
+            PlayerStore store = PlayerStore.Instance;
+            int slot = store.saveSlotId;
+            SavePreviewData latest = slot >= 0 ? SaveUIManager.GetPreview(slot) : null;
+            if (latest == null)
             {
                 string message = Text.NothingToLoad();
                 if (StoreUIManager.Instance != null)
@@ -207,11 +260,9 @@ namespace F5ForceSave
                 return;
             }
 
-            pendingNote = null;
-            if (!LoadIntegrity.PreloadCheck(slot, null)) return;
-            UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "quick load: slot " + slot);
-            pending = true;
-            host.StartCoroutine(LoadAtEndOfFrame(store, slot, null));
+            UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "quick load: slot " + slot + ", day " + latest.dayCount + ", saved "
+                + latest.lastSaveDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+            StartRequest(host, store, slot, null, null);
         }
 
         // The last save made with the save key: the slot file when that is the newest save of the slot, otherwise the history
@@ -219,21 +270,18 @@ namespace F5ForceSave
         // save stays as it is. F5 saves made before 1.4.0 are not recorded and do not count.
         internal static void TryLoadLastF5(UnityEngine.MonoBehaviour host)
         {
-            if (pending || (!LoadIntegrity.Failed && (LoadIntegrity.BlockWrites || LoadIntegrity.ReadyEntry == null)))
+            if (pending)
                 return;
-            if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != StoreScene || (!PlayerStore.HasInstance && !LoadIntegrity.Failed) || NewGameData.Instance == null)
+            if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != StoreScene || !PlayerStore.HasInstance || NewGameData.Instance == null)
                 return;
-            if (StoreUIManager.IsAnyTyping() || QuickSave.InProgress || (ExitSave.Leaving && !LoadIntegrity.Failed))
+            if (StoreUIManager.IsAnyTyping() || QuickSave.InProgress || ExitSave.Leaving)
                 return;
 
-            PlayerStore store = PlayerStore.HasInstance ? PlayerStore.Instance : null;
-            int slot = LoadIntegrity.CurrentSlot(store);
+            PlayerStore store = PlayerStore.Instance;
+            int slot = store.saveSlotId;
             string conflict = KeyConflict.WithAlwaysHighlight(F5LoadKey.Current) ? Text.AlwaysHighlightConflict() : null;
-            string file = null;
-            bool found;
-            try { found = slot >= 0 && QuickHistory.FindLastQuick(slot, out file); }
-            catch (Exception e) { LoadIntegrity.PreloadReject(slot, null, "reading the F5 history: " + e.Message); return; }
-            if (!found)
+            string file;
+            if (slot < 0 || !QuickHistory.FindLastQuick(slot, out file))
             {
                 if (StoreUIManager.Instance != null)
                 {
@@ -247,17 +295,15 @@ namespace F5ForceSave
             }
 
             UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "load last F5 save: slot " + slot + ", " + (file ?? "the slot file"));
-            if (!LoadIntegrity.PreloadCheck(slot, file)) return;
-            pendingNote = conflict;
-            pending = true;
-            host.StartCoroutine(LoadAtEndOfFrame(store, slot, file));
+            StartRequest(host, store, slot, file, conflict);
         }
 
         // The message of a key that loads would go with the old scene, so it waits for the new one.
         internal static void OnGameLoaded()
         {
-            string note = pendingNote;
-            pendingNote = null;
+            if (!crossing) return;
+            string note = TakeNote(EmporiumEntry.Instance, PlayerStore.HasInstance ? PlayerStore.Instance.saveSlotId : -1,
+                NewGameData.Instance != null ? NewGameData.Instance.saveFile : null);
             if (note == null)
                 return;
             try
@@ -293,51 +339,37 @@ namespace F5ForceSave
             return false;
         }
 
-        private static IEnumerator LoadAtEndOfFrame(PlayerStore store, int slot, string file)
+        private static IEnumerator LoadAtEndOfFrame(PlayerStore store, int slot, string file, long request)
         {
+            bool submitted = false;
             try
             {
                 yield return new UnityEngine.WaitForEndOfFrame();
+                if (request != generation) yield break;
                 bool wait = false;
-                bool returnFailed = false;
                 try
                 {
                     wait = GoBackToStore();
                 }
                 catch (Exception e)
                 {
-                    returnFailed = true;
-                    UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "quick load cancelled while returning to the shop: " + e);
+                    UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "going back to the store before loading failed; loading anyway: " + e);
                 }
-                if (returnFailed) yield break;
                 if (wait)
                 {
                     float giveUp = UnityEngine.Time.realtimeSinceStartup + GiveUpSeconds;
-                    while (MapUIManager.Instance != null && MapUIManager.Instance.IsOutside && UnityEngine.Time.realtimeSinceStartup < giveUp)
+                    while (request == generation && MapUIManager.Instance != null && MapUIManager.Instance.IsOutside && UnityEngine.Time.realtimeSinceStartup < giveUp)
                         yield return null;
+                    if (request != generation) yield break;
                     if (MapUIManager.Instance != null && MapUIManager.Instance.IsOutside)
-                    {
-                        UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "quick load cancelled because the trip back to the shop is still in progress");
-                        yield break;
-                    }
+                        UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "still away from the store after " + GiveUpSeconds + " s; loading anyway");
                     yield return new UnityEngine.WaitForEndOfFrame();
                 }
-                if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != StoreScene ||
-                    (store != null && (!PlayerStore.HasInstance || !ReferenceEquals(store, PlayerStore.Instance))) || NewGameData.Instance == null ||
-                    !LoadIntegrity.PreloadCheck(slot, file)) yield break;
-                LoadScene(store, slot, file);
-            }
-            finally { pending = false; }
-        }
-
-        private static void LoadScene(PlayerStore store, int slot, string file)
-        {
-            LoadIntegrity.Changing(slot, file);
-            try
-            {
+                if (request != generation || !ReferenceEquals(origin, EmporiumEntry.Instance)) yield break;
+                departureScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle;
                 Interactable.isPaused = false;
                 TooltipContainer.isPaused = false;
-                store?.Reset();
+                store.Reset();
                 EmporiumEntry.ResetData();
                 PlayerStore.ResetData();
                 StoreStation.ResetData();
@@ -345,9 +377,19 @@ namespace F5ForceSave
                 NewGameData.Instance.saveSlot = slot;
                 NewGameData.Instance.saveFile = file;
                 EmporiumEntry.sceneLoadStartTime = UnityEngine.Time.realtimeSinceStartup;
+                if (request != generation) yield break;
+                crossing = true;
                 UnityEngine.SceneManagement.SceneManager.LoadScene(StoreScene, UnityEngine.SceneManagement.LoadSceneMode.Single);
+                submitted = true;
             }
-            catch (Exception e) { LoadIntegrity.Fail("changing shop scene: " + e); }
+            finally
+            {
+                if (request == generation)
+                {
+                    pending = false;
+                    if (!submitted) Reset();
+                }
+            }
         }
     }
 }

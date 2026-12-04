@@ -68,6 +68,8 @@ namespace F5SnapshotSave
         {
             if (string.IsNullOrEmpty(s))
                 return "";
+            if (s.IndexOf('\\') < 0 && s.IndexOf('\t') < 0 && s.IndexOf('\n') < 0 && s.IndexOf('\r') < 0)
+                return s;
             var sb = new StringBuilder(s.Length + 8);
             foreach (char c in s)
             {
@@ -239,7 +241,8 @@ namespace F5SnapshotSave
 
         internal void AddRootList(string name, IEnumerable values)
         {
-            var tokens = new List<string>();
+            var sized = values as ICollection;
+            var tokens = sized == null ? new List<string>() : new List<string>(sized.Count);
             int i = 0;
             if (values != null)
             {

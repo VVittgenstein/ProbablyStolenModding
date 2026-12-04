@@ -5,7 +5,7 @@ using System.Reflection;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5SnapshotSave")]
-[assembly: System.Reflection.AssemblyVersion("0.8.3.0")]
+[assembly: System.Reflection.AssemblyVersion("0.8.4.0")]
 
 namespace F5SnapshotSave
 {
@@ -16,6 +16,7 @@ namespace F5SnapshotSave
         internal const string ModId = "F5SnapshotSave";
         internal const string LogPrefix = "[F5SnapshotSave] ";
         private static UnityEngine.GameObject host;
+        private static F5Listener activeListener;
 
         public void Init(ModManifest manifest)
         {
@@ -56,26 +57,72 @@ namespace F5SnapshotSave
 
         public void OnEnable()
         {
-            LoadIntegrity.Enable();
-            UnityEngine.Application.wantsToQuit -= ExitSave.BeforeQuit;
-            UnityEngine.Application.wantsToQuit += ExitSave.BeforeQuit;
-            ModHook.OnGameLoadedLate -= Restore.OnGameLoaded;
-            ModHook.OnGameLoadedLate += Restore.OnGameLoaded;
-            ModHook.OnGameLoadedLate -= QuickLoad.OnGameLoaded;
-            ModHook.OnGameLoadedLate += QuickLoad.OnGameLoaded;
-            if (host != null)
-                return;
-            host = new UnityEngine.GameObject("F5SnapshotSave");
-            UnityEngine.Object.DontDestroyOnLoad(host);
-            host.AddComponent<F5Listener>();
+            PerfCoordinator.Starting = true;
+            try
+            {
+                PerfCoordinator.Enable();
+                ExitSave.Resume();
+                ModHook.OnGameLoadedLate -= ExitSave.Loaded;
+                ModHook.OnGameLoadedLate += ExitSave.Loaded;
+                UnityEngine.Application.wantsToQuit -= ExitSave.BeforeQuit;
+                UnityEngine.Application.wantsToQuit += ExitSave.BeforeQuit;
+                ModHook.OnGameLoadedLate -= Restore.OnGameLoaded;
+                ModHook.OnGameLoadedLate += Restore.OnGameLoaded;
+                ModHook.OnGameLoadedLate -= QuickLoad.OnGameLoaded;
+                ModHook.OnGameLoadedLate += QuickLoad.OnGameLoaded;
+                if (host != null)
+                    return;
+                host = new UnityEngine.GameObject("F5SnapshotSave");
+                UnityEngine.Object.DontDestroyOnLoad(host);
+                activeListener = host.AddComponent<F5Listener>();
+            }
+            catch
+            {
+                OnDisable();
+                throw;
+            }
+            finally { PerfCoordinator.Starting = false; }
         }
 
-        public void OnDisable()
+        internal static void CancelInput(F5Listener source)
         {
-            UnityEngine.Application.wantsToQuit -= ExitSave.BeforeQuit;
-            LoadIntegrity.Disable();
-            ModHook.OnGameLoadedLate -= QuickLoad.OnGameLoaded;
-            ModHook.OnGameLoadedLate -= Restore.OnGameLoaded;
+            if (ReferenceEquals(activeListener, source)) QuickLoad.Reset();
+        }
+
+        internal static void HostDestroyed(F5Listener source)
+        {
+            if (!ReferenceEquals(activeListener, source)) return;
+            activeListener = null;
+            host = null;
+            StopServices();
+        }
+
+        private static void StopServices()
+        {
+            QuickLoad.Reset();
+            try { Coexist.Release(); }
+            finally
+            {
+                try { PerfCoordinator.Disable(); }
+                finally
+                {
+                    UnityEngine.Application.wantsToQuit -= ExitSave.BeforeQuit;
+                    ModHook.OnGameLoadedLate -= ExitSave.Loaded;
+                    ExitSave.Disable();
+                    Restore.ResetPending();
+                    ShutterRestore.Reset();
+                    ModHook.OnGameLoadedLate -= QuickLoad.OnGameLoaded;
+                    ModHook.OnGameLoadedLate -= Restore.OnGameLoaded;
+                }
+            }
+        }
+
+        public void OnDisable() { DetachedServices(); }
+
+        internal static void DetachedServices()
+        {
+            activeListener = null;
+            StopServices();
             if (host == null)
                 return;
             UnityEngine.Object.Destroy(host);
@@ -129,6 +176,7 @@ namespace F5SnapshotSave
 
         private void OnDisable()
         {
+            F5SnapshotSaveMod.CancelInput(this);
             RemoveOption();
         }
 
@@ -160,17 +208,16 @@ namespace F5SnapshotSave
             }
         }
 
+        private void OnDestroy() { F5SnapshotSaveMod.HostDestroyed(this); }
+
         private void OnApplicationQuit() { ExitSave.TrySave("application quit"); }
 
         private void Update()
         {
-            if (!Coexist.Checked)
-            {
-                Coexist.Check();
-                if (Coexist.Failed)
-                    RemoveOption();
-            }
-            LoadIntegrity.Update();
+            ExitSave.ContinueInShop(EmporiumEntry.Instance, UnityEngine.Time.frameCount);
+            bool failed = Coexist.Failed;
+            Coexist.Poll();
+            if (!failed && Coexist.Failed) RemoveOption();
             // SuppressHotkeys is true while the game options wait for a key to bind and in the frame that ends the
             // wait, so pressing either key there binds it without saving or loading.
             if (KeyBindHelper.SuppressHotkeys || UnityEngine.Time.unscaledTime < nextAllowedTime || QuickLoad.Pending)
@@ -210,60 +257,89 @@ namespace F5SnapshotSave
         internal static bool Failed;
         internal static bool NoticePending;
 
+        private const string Owner = "mod.F5SnapshotSave.coexist";
+        private static readonly List<UnityEngine.Behaviour> disabled = new List<UnityEngine.Behaviour>();
+        private static Harmony harmony;
+        private static LoadedMod peer;
+        private static float nextDiscovery;
+
+        internal static void Poll()
+        {
+            if (!Checked || (!OtherRunning && !Failed && UnityEngine.Time.unscaledTime >= nextDiscovery) ||
+                (OtherRunning && (peer == null || !peer.IsEnabled)))
+            {
+                if (OtherRunning && (peer == null || !peer.IsEnabled)) Release();
+                Check();
+                nextDiscovery = UnityEngine.Time.unscaledTime + 1f;
+            }
+        }
+
         internal static void Check()
         {
+            if (OtherRunning && peer != null && peer.IsEnabled) return;
             Checked = true;
-            var disabled = new List<UnityEngine.Behaviour>();
             try
             {
-                LoadedMod other = null;
-                if (ModLoader.Mods != null)
-                {
-                    foreach (LoadedMod m in ModLoader.Mods)
-                    {
-                        if (m != null && m.Manifest != null && m.Manifest.ID == OtherId && m.Instance != null && m.Assembly != null)
-                            other = m;
-                    }
-                }
-                if (other == null)
-                    return;
-                OtherRunning = true;
-                Type listener = other.Assembly.GetType("F5ForceSave.F5Listener", false);
-                Type extras = other.Assembly.GetType("F5ForceSave.SaveExtras", false);
+                peer = ModLoader.Mods.Find(m => m?.Manifest?.ID == OtherId && m.IsEnabled && m.Instance != null && m.Assembly != null);
+                if (peer == null) return;
+                Type listener = peer.Assembly.GetType("F5ForceSave.F5Listener", false);
+                Type extras = peer.Assembly.GetType("F5ForceSave.SaveExtras", false);
                 MethodInfo onLoaded = extras != null ? extras.GetMethod("OnGameLoaded", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public) : null;
-                if (listener == null || onLoaded == null)
-                {
-                    Failed = true;
-                    F5SnapshotSaveMod.MarkInactive();
-                    UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "F5ForceSave is running but its listener or load handler was not found; this mod stays inactive");
-                    return;
-                }
-                var harmony = new Harmony("mod." + F5SnapshotSaveMod.ModId + ".coexist");
+                if (listener == null || onLoaded == null) throw new InvalidOperationException("ordinary F5 listener or load handler is missing");
+                harmony = new Harmony(Owner);
                 harmony.Patch(onLoaded, prefix: new HarmonyMethod(typeof(Coexist).GetMethod(nameof(SkipOtherLoad), BindingFlags.Static | BindingFlags.NonPublic)));
-                foreach (UnityEngine.Object o in UnityEngine.Object.FindObjectsOfType(listener))
+                foreach (var obj in UnityEngine.Object.FindObjectsOfType(listener))
                 {
-                    var behaviour = o as UnityEngine.Behaviour;
-                    if (behaviour != null && behaviour.enabled)
-                    {
-                        disabled.Add(behaviour);
-                        behaviour.enabled = false;
-                    }
+                    var behaviour = obj as UnityEngine.Behaviour;
+                    if (behaviour == null || !behaviour.enabled) continue;
+                    disabled.Add(behaviour);
+                    behaviour.enabled = false;
                 }
+                OtherRunning = true;
                 NoticePending = true;
-                UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "F5ForceSave is running: its F5 listener is switched off and its load handler skipped; F5 is handled here");
+                UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "ordinary F5 input and restore transferred to Plus");
             }
             catch (Exception e)
             {
-                Failed = true;
+                Release();
+                Failed = Checked = true;
                 F5SnapshotSaveMod.MarkInactive();
-                foreach (var behaviour in disabled)
-                    if (behaviour != null) behaviour.enabled = true;
-                UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "arranging F5 with F5ForceSave failed; this mod stays inactive: " + e);
+                UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "arranging F5 with F5ForceSave failed: " + e);
             }
+        }
+
+        internal static void Release()
+        {
+            try { if (harmony != null) harmony.UnpatchAll(Owner); }
+            finally
+            {
+                foreach (var behaviour in disabled)
+                {
+                    try { if (behaviour != null) behaviour.enabled = true; }
+                    catch (Exception e) { UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "restoring the ordinary F5 listener failed: " + e.Message); }
+                }
+                disabled.Clear();
+                harmony = null;
+                peer = null;
+                Checked = OtherRunning = Failed = NoticePending = false;
+                nextDiscovery = 0;
+            }
+        }
+
+        internal static void RestoreListenerIfDetached()
+        {
+            if (ModHelper.IsModRunning(F5SnapshotSaveMod.ModId)) return;
+            F5SnapshotSaveMod.MarkInactive();
+            F5SnapshotSaveMod.DetachedServices();
         }
 
         private static bool SkipOtherLoad()
         {
+            if (!ModHelper.IsModRunning(F5SnapshotSaveMod.ModId))
+            {
+                RestoreListenerIfDetached();
+                return true;
+            }
             return Failed;
         }
     }
@@ -280,7 +356,7 @@ namespace F5SnapshotSave
 
         internal static void TrySave()
         {
-            if (LoadIntegrity.BlockWrites || InProgress || !QuickHistory.Handles()) return;
+            if (InProgress || !QuickHistory.Handles()) return;
             PlayerStore store = PlayerStore.HasInstance ? PlayerStore.Instance : null;
             StoreUIManager ui = StoreUIManager.Instance;
             StoreStation station = StoreStation.Instance;
@@ -306,7 +382,7 @@ namespace F5SnapshotSave
         {
             saved = false;
             mods = null;
-            if (LoadIntegrity.BlockWrites || InProgress) return null;
+            if (InProgress) return null;
             PlayerStore store = PlayerStore.HasInstance ? PlayerStore.Instance : null;
             StoreUIManager ui = StoreUIManager.Instance;
             StoreStation station = StoreStation.Instance;
@@ -320,7 +396,7 @@ namespace F5SnapshotSave
         internal static string SaveOnExit(out bool saved)
         {
             saved = false;
-            if (LoadIntegrity.BlockWrites || InProgress) return Text.LoadWarningTitle();
+            if (InProgress || !PlayerStore.HasInstance || StoreStation.Instance == null || EmporiumEntry.Instance == null || StoreUIManager.Instance == null) return Text.OutsideStore();
             List<string> mods;
             return Save(PlayerStore.Instance, StoreUIManager.Instance, StoreStation.Instance, EmporiumEntry.Instance, false, out saved, out mods, true);
         }
@@ -412,6 +488,8 @@ namespace F5SnapshotSave
         {
             withCounter = false;
             dialogState = Snapshot.DialogNone;
+            if (ShutterRestore.Busy())
+                return Text.ShutterMoving();
             if (ModHelper.IsOutsideStore())
                 return Text.OutsideStore();
 
@@ -507,102 +585,157 @@ namespace F5SnapshotSave
             get { return PendingOpenShutter || PendingShowFrontArea || PendingSnapshot != null || PendingLegacyQueue != null || PendingNotice != null; }
         }
 
-        internal static void OnGameLoaded()
+        internal static EmporiumEntry PendingEntry;
+        internal static void ResetPending()
         {
+            pendingGeneration++;
+            ShutterRestore.SkipMorningReport = false;
+            PendingEntry = null;
             PendingOpenShutter = false;
             PendingShowFrontArea = false;
             PendingSnapshot = null;
             PendingLegacyQueue = null;
+            PendingNotice = null;
             PendingConflict = null;
-            PendingNotice = Coexist.NoticePending ? Text.TookOver() : null;
-            Coexist.NoticePending = false;
-            if (Coexist.Failed)
-                return;
+        }
+
+        private static long pendingGeneration;
+        private sealed class PendingBatch
+        {
+            internal bool Open, Front, SkipReport;
+            internal List<CustomerQueue.Entry> Queue;
+            internal Snapshot.Restored Exact;
+            internal string Notice;
+        }
+
+        internal static void OnGameLoaded()
+        {
+            ResetPending();
+            long request = pendingGeneration;
             try
             {
-                PlayerStore store = PlayerStore.HasInstance ? PlayerStore.Instance : null;
-                StoreStation station = StoreStation.Instance;
-                EmporiumEntry entry = EmporiumEntry.Instance;
-                if (store == null || station == null || entry == null)
-                    return;
-                bool snapshotPresent = Snapshot.Present();
-                if (!Legacy.Present())
-                {
-                    if (snapshotPresent)
-                        Snapshot.ClearKeys();
-                    return;
-                }
-
-                Legacy.Loaded legacy = Legacy.Apply(store, entry, station);
-                Legacy.Clear();
-                if (legacy == null)
-                {
-                    Snapshot.ClearKeys();
-                    return;
-                }
-                LoadIntegrity.MarkWhenComplete();
-                if (legacy.FrontCounterRestored)
-                    PendingShowFrontArea = true;
-                if (store.storeState == PlayerStore.StoreState.OPEN)
-                {
-                    PendingOpenShutter = true;
-                    PendingShowFrontArea = true;
-                }
-
-                Snapshot.Restored exact = null;
-                if (snapshotPresent)
-                {
-                    string reason;
-                    if (!Snapshot.BelongsToLoadedSave(store, station, out reason))
-                        UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "snapshot not used: " + reason);
-                    else
-                    {
-                        // 0.8.0: an exception while reading the snapshot falls back to the F5ForceSave-format queue like a
-                        // snapshot that cannot be rebuilt. Up to 0.7.1 it reached the catch below, which skipped that
-                        // queue, so no waiting customer came back (plan 3.7).
-                        List<string> errors;
-                        try
-                        {
-                            exact = Snapshot.Read(out errors);
-                        }
-                        catch (Exception e)
-                        {
-                            exact = null;
-                            errors = new List<string> { "reading the snapshot threw: " + e };
-                        }
-                        if (exact == null)
-                        {
-                            UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "the snapshot could not be rebuilt; customers are re-created by identifier: "
-                                + string.Join("; ", errors.GetRange(0, Math.Min(12, errors.Count)).ToArray()));
-                            PendingNotice = Text.FellBack();
-                        }
-                    }
-                    Snapshot.ClearKeys();
-                }
-
-                if (legacy.Queue != null && legacy.Queue.Count > 0)
-                    PendingLegacyQueue = legacy.Queue;
-                if (exact != null)
-                {
-                    PendingSnapshot = exact;
-                    UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "snapshot read: day " + legacy.Day + " " + store.storeState
-                        + ", waiting customers " + exact.Slots.Count + (exact.Slots.Count > exact.Queue.Count ? " (" + (exact.Slots.Count - exact.Queue.Count) + " created again by identifier when the store has started)" : "")
-                        + ", feedback customers " + exact.Feedback.Count + (exact.Extras.Count > 0 ? ", extra data " + exact.Extras.Count : "")
-                        + (exact.Counter != null ? ", customer at the counter '" + exact.Counter.GetClientBlueprint().identifier + "', conversation " + exact.DialogState : ""));
-                }
-                else if (PendingLegacyQueue != null)
-                    UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "F5 data read: day " + legacy.Day + " " + store.storeState + ", "
-                        + PendingLegacyQueue.Count + " customer(s) are re-created by identifier when the store has started");
-                else if (!legacy.QueueStored && store.storeState == PlayerStore.StoreState.OPEN)
-                    UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "this F5 save was made while open by F5ForceSave before 1.2.0; the waiting customers were not stored");
+                var entry = EmporiumEntry.Instance;
+                if (entry == null) return;
+                var batch = new PendingBatch();
+                if (Coexist.Failed) return;
+                bool tookOver = Coexist.NoticePending;
+                batch.Notice = tookOver ? Text.TookOver() : null;
+                ReadBatch(entry, batch);
+                if (request != pendingGeneration || !ReferenceEquals(entry, EmporiumEntry.Instance)) return;
+                if (tookOver) Coexist.NoticePending = false;
+                PendingOpenShutter = batch.Open;
+                PendingShowFrontArea = batch.Front;
+                PendingLegacyQueue = batch.Queue;
+                PendingSnapshot = batch.Exact;
+                PendingNotice = batch.Notice;
+                PendingConflict = null;
+                PendingEntry = entry;
+                ShutterRestore.SkipMorningReport = batch.SkipReport;
             }
             catch (Exception e)
             {
-                LoadIntegrity.Fail("reading the F5 data: " + e);
+                if (request == pendingGeneration) { ResetPending(); ShutterRestore.SkipMorningReport = false; }
+                UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "reading the F5 data failed: " + e);
             }
         }
 
+        private static void ReadBatch(EmporiumEntry entry, PendingBatch batch)
+        {
+            PlayerStore store = PlayerStore.HasInstance ? PlayerStore.Instance : null;
+            StoreStation station = StoreStation.Instance;
+            if (store == null || station == null || entry == null)
+                return;
+            var shutterState = ShutterRestore.ReadState(store.storeState, station.dayCounter);
+            batch.SkipReport = shutterState.HasValue;
+            batch.Open = shutterState == PlayerStore.StoreState.OPEN;
+            batch.Front = batch.Open;
+            bool snapshotPresent = Snapshot.Present();
+            if (!Legacy.Present())
+            {
+                if (snapshotPresent)
+                    Snapshot.ClearKeys();
+                return;
+            }
 
+            Legacy.Loaded legacy = Legacy.Apply(store, entry, station);
+            Legacy.Clear();
+            if (legacy == null)
+            {
+                Snapshot.ClearKeys();
+                return;
+            }
+            DateTime? markedSaveTime = MarkLoadedSave(store);
+            if (legacy.FrontCounterRestored)
+                batch.Front = true;
+
+            Snapshot.Restored exact = null;
+            if (snapshotPresent)
+            {
+                string reason;
+                if (!Snapshot.BelongsToLoadedSave(store, station, out reason, markedSaveTime))
+                    UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "snapshot not used: " + reason);
+                else
+                {
+                    // 0.8.0: an exception while reading the snapshot falls back to the F5ForceSave-format queue like a
+                    // snapshot that cannot be rebuilt. Up to 0.7.1 it reached the catch below, which skipped that
+                    // queue, so no waiting customer came back (plan 3.7).
+                    List<string> errors;
+                    try
+                    {
+                        exact = Snapshot.Read(out errors);
+                    }
+                    catch (Exception e)
+                    {
+                        exact = null;
+                        errors = new List<string> { "reading the snapshot threw: " + e };
+                    }
+                    if (exact == null)
+                    {
+                        UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "the snapshot could not be rebuilt; customers are re-created by identifier: "
+                            + string.Join("; ", errors.GetRange(0, Math.Min(12, errors.Count)).ToArray()));
+                        batch.Notice = Text.FellBack();
+                    }
+                }
+                Snapshot.ClearKeys();
+            }
+
+            if (legacy.Queue != null && legacy.Queue.Count > 0)
+                batch.Queue = legacy.Queue;
+            if (exact != null)
+            {
+                batch.Exact = exact;
+                UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "snapshot read: day " + legacy.Day + " " + store.storeState
+                    + ", waiting customers " + exact.Slots.Count + (exact.Slots.Count > exact.Queue.Count ? " (" + (exact.Slots.Count - exact.Queue.Count) + " created again by identifier when the store has started)" : "")
+                    + ", feedback customers " + exact.Feedback.Count + (exact.Extras.Count > 0 ? ", extra data " + exact.Extras.Count : "")
+                    + (exact.Counter != null ? ", customer at the counter '" + exact.Counter.GetClientBlueprint().identifier + "', conversation " + exact.DialogState : ""));
+            }
+            else if (batch.Queue != null)
+                UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "F5 data read: day " + legacy.Day + " " + store.storeState + ", "
+                    + batch.Queue.Count + " customer(s) are re-created by identifier when the store has started");
+            else if (!legacy.QueueStored && store.storeState == PlayerStore.StoreState.OPEN)
+                UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "this F5 save was made while open by F5ForceSave before 1.2.0; the waiting customers were not stored");
+        }
+
+        // 0.7.0: the loaded save holds F5 data; its record in the save index gets the mark if it has none (QuickMark).
+        private static DateTime? MarkLoadedSave(PlayerStore store)
+        {
+            try
+            {
+                NewGameData data = NewGameData.Instance;
+                int slot = data != null ? data.saveSlot : store.saveSlotId;
+                string file = data != null ? data.saveFile : null;
+                DateTime? marked;
+                if (QuickMark.EnsureMarkedAndRead(slot, file, out marked))
+                    UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "marked the loaded F5 save as an F5 save in the save index: slot " + slot + ", " + (string.IsNullOrEmpty(file) ? "the slot file" : file));
+                if (slot == store.saveSlotId)
+                    return marked;
+            }
+            catch (Exception e)
+            {
+                UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "marking the loaded F5 save in the save index failed: " + e);
+            }
+            return null;
+        }
     }
 
     // Every save, F5 or the game's own, first moves the slot file into the history, as the game does. Up to 0.2.0 a
@@ -699,7 +832,7 @@ namespace F5SnapshotSave
     {
         private static void Prefix()
         {
-            if (!LoadIntegrity.BlockWrites && !Coexist.Failed && !QuickSave.InProgress && Snapshot.Present())
+            if (!Coexist.Failed && !QuickSave.InProgress && Snapshot.Present())
                 Snapshot.ClearKeys();
         }
 
@@ -718,18 +851,15 @@ namespace F5SnapshotSave
     {
         internal static bool Loading;
 
-        [HarmonyPriority(Priority.First)]
-        private static bool Prefix()
+        private static void Prefix()
         {
-            Loading = LoadIntegrity.BeginLoad();
-            return Loading;
+            Loading = true;
+            PerfCoordinator.Refresh();
         }
 
-        [HarmonyPriority(Priority.Last)]
-        private static Exception Finalizer(PlayerStore __instance, bool __runOriginal, Exception __exception)
+        private static Exception Finalizer(Exception __exception)
         {
             Loading = false;
-            LoadIntegrity.EndLoad(__instance, __runOriginal, __exception);
             return __exception;
         }
     }
@@ -749,20 +879,31 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(StartOfDayUIManager), nameof(StartOfDayUIManager.ShowMorningReport))]
     internal static class ShowMorningReportPatch
     {
-        private static bool Prefix() { return !LoadIntegrity.SuppressReport; }
+        private static bool Prefix() { return !ShutterRestore.InEntry || !ShutterRestore.SkipMorningReport || !QuickHistory.Handles(); }
     }
 
     [HarmonyPatch(typeof(EmporiumEntry), "Start")]
     internal static class EmporiumStartPatch
     {
         [HarmonyPriority(Priority.First)]
-        private static bool Prefix() { return LoadIntegrity.BeginStart(); }
+        private static void Prefix(EmporiumEntry __instance)
+        {
+            Restore.ResetPending();
+            ExitSave.BeginEntry(__instance);
+            PerfCoordinator.Refresh();
+            ShutterRestore.Reset();
+            ShutterRestore.InEntry = true;
+        }
 
         [HarmonyPriority(Priority.Last)]
         private static Exception Finalizer(EmporiumEntry __instance, bool __runOriginal, Exception __exception)
         {
-            LoadIntegrity.EndStart(__instance, __runOriginal, __exception);
-            if (__runOriginal && __exception == null && !LoadIntegrity.BlockWrites) MorningReport.RestoreDisplay();
+            ShutterRestore.InEntry = false;
+            ShutterRestore.SkipMorningReport = false;
+            bool success = __runOriginal && __exception == null;
+            ExitSave.FinishEntry(__instance, success);
+            if (!success) Restore.ResetPending();
+            else if (QuickHistory.Handles() && PlayerStore.HasInstance) MorningReport.RestoreDisplay();
             return __exception;
         }
     }
@@ -776,39 +917,27 @@ namespace F5SnapshotSave
         }
     }
 
-    // On the first shutter update after an F5 save is loaded (the store scene has finished starting): the waiting
-    // customers are put back in front of any added after loading, then, for a save made while open, the door is
-    // opened with the game's own animation and the front area shown (the opening logic of the day is not run again),
-    // and the customer at the counter is put back. While the door animation runs, the shutter button stays locked
-    // (PlayerStore.lockShutterButtonFlag); when it ends, the button is unlocked and blockerMaskObject (the image over
-    // the shop window that otherwise takes the clicks on the vending machines) is deactivated, as
-    // StoreShutterButton.OpenShutter does.
+    // Restore saved shop contents and the open view after the scene has started.
     [HarmonyPatch(typeof(StoreShutterButton), "Update")]
     internal static class ShutterUpdatePatch
     {
-        private static void Postfix(StoreShutterButton __instance, bool ___isClosed, float ___duration)
+        private static void Postfix(StoreShutterButton __instance, ref bool ___isClosed)
         {
-            if (LoadIntegrity.BlockWrites && !LoadIntegrity.Restoring) return;
-            try
-            {
-                Apply(__instance, ___isClosed, ___duration);
-                LoadIntegrity.ContentsFinished();
-            }
-            catch (Exception e) { LoadIntegrity.Fail("restoring the shop contents: " + e); }
-        }
-
-        private static void Apply(StoreShutterButton __instance, bool ___isClosed, float ___duration)
-        {
+            if (!ReferenceEquals(__instance, StoreShutterButton.Instance)) return;
             if (!Restore.AnythingPending)
                 return;
+            if (Restore.PendingEntry == null || !ReferenceEquals(Restore.PendingEntry, EmporiumEntry.Instance))
+            {
+                Restore.ResetPending();
+                return;
+            }
+            if (!QuickHistory.Handles() || !PlayerStore.HasInstance) return;
+            bool open = Restore.PendingOpenShutter, front = Restore.PendingShowFrontArea;
             Snapshot.Restored exact = Restore.PendingSnapshot;
             List<CustomerQueue.Entry> legacyQueue = Restore.PendingLegacyQueue;
             string notice = Restore.PendingNotice;
             string conflict = Restore.PendingConflict;
-            Restore.PendingSnapshot = null;
-            Restore.PendingLegacyQueue = null;
-            Restore.PendingNotice = null;
-            Restore.PendingConflict = null;
+            Restore.ResetPending();
             PlayerStore store = PlayerStore.Instance;
 
             // 0.8.0, in this order (plan 3.6 and 3.9, spec 4.4): the extra data of the snapshot goes back to the mods that
@@ -874,23 +1003,18 @@ namespace F5SnapshotSave
             }
             catch (Exception e)
             {
-                LoadIntegrity.Fail("putting the waiting customers back failed: " + e);
+                UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "putting the waiting customers back failed: " + e);
             }
             try
             {
-                if (Restore.PendingOpenShutter && ___isClosed)
-                    OpenDoor(__instance, ___duration);
-                if (Restore.PendingShowFrontArea && EmporiumEntry.Instance != null)
+                if (open)
+                    ShutterRestore.OpenView(__instance, ref ___isClosed);
+                if (front && EmporiumEntry.Instance != null)
                     EmporiumEntry.Instance.ShowFrontArea();
             }
             catch (Exception e)
             {
-                LoadIntegrity.Fail("restoring the open shop view failed: " + e);
-            }
-            finally
-            {
-                Restore.PendingOpenShutter = false;
-                Restore.PendingShowFrontArea = false;
+                UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "restoring the open shop view failed: " + e);
             }
             if (counter != null)
             {
@@ -902,7 +1026,7 @@ namespace F5SnapshotSave
                 }
                 catch (Exception e)
                 {
-                    LoadIntegrity.Fail("putting the customer at the counter back failed: " + e);
+                    UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "putting the customer at the counter back failed: " + e);
                 }
             }
             if (exact != null)
@@ -926,7 +1050,7 @@ namespace F5SnapshotSave
                 }
                 catch (Exception e)
                 {
-                    LoadIntegrity.Fail("creating the customers left out of the snapshot failed: " + e);
+                    UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "creating the customers left out of the snapshot failed: " + e);
                 }
             }
             if (StoreUIManager.Instance != null && (notice != null || conflict != null))
@@ -947,26 +1071,6 @@ namespace F5SnapshotSave
             if (string.IsNullOrEmpty(s))
                 return "";
             return s.Length > 40 ? s.Substring(0, 40) + "…" : s;
-        }
-
-        private static void OpenDoor(StoreShutterButton shutter, float duration)
-        {
-            PlayerStore store = PlayerStore.Instance;
-            if (store != null)
-                store.lockShutterButtonFlag++;
-            shutter.ToggleShutterDoor();
-            ModHelper.StartCoroutine(F5SnapshotSaveMod.ModId, MetaHelper.WaitAndDo(duration, () => FinishOpening(shutter)));
-        }
-
-        // The steps of the callback that StoreShutterButton.OpenShutter schedules after the door animation.
-        private static void FinishOpening(StoreShutterButton shutter)
-        {
-            PlayerStore store = PlayerStore.Instance;
-            if (store != null)
-                store.lockShutterButtonFlag--;
-            if (shutter != null && shutter.blockerMaskObject != null)
-                shutter.blockerMaskObject.gameObject.SetActive(false);
-            UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "door animation finished; shutter button unlocked and the shop window cleared for clicks");
         }
     }
 }

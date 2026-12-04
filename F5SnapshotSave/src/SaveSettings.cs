@@ -19,6 +19,16 @@ namespace F5SnapshotSave
         internal const string SleepKey = "save_before_sleep";
         internal const string ExitKey = "save_on_exit";
         internal static bool SaveOnExit { get { return (ModConfig.Find(F5SnapshotSaveMod.ModId)?.Get(ExitKey) as ConfigEntry<bool>)?.Value ?? false; } }
+        internal const string PerfSection = "性能优化 / Performance / Производительность";
+        internal const string SoldLoadKey = "opt_sold_load";
+        internal const string SoldCompactKey = "opt_sold_compact";
+        internal const string EntryOptionsKey = "opt_skip_unchanged_options";
+        internal const string GridSlotsKey = "opt_grid_slot_lookup";
+        internal static bool PerformanceEnabled(string key)
+        {
+            return (ModConfig.Find(F5SnapshotSaveMod.ModId)?.Get(key) as ConfigEntry<bool>)?.Value ?? true;
+        }
+
         private const string Section = "存档 / Saves / Сохранения";
         private static ConfigEntry<bool> limitManual;
         private static ConfigEntry<bool> matchGame;
@@ -65,6 +75,17 @@ namespace F5SnapshotSave
             Define(ModHelper.GetConfig(F5SnapshotSaveMod.ModId), originalLimit);
         }
 
+        private static readonly ConfigEntry<bool>[] performance = new ConfigEntry<bool>[4];
+        private static void BindPerformance(int index, ConfigEntry<bool> entry)
+        {
+            var old = performance[index];
+            if (ReferenceEquals(old, entry)) return;
+            if (old != null) old.OnChanged -= PerformanceChanged;
+            performance[index] = entry;
+            entry.OnChanged += PerformanceChanged;
+        }
+        private static void PerformanceChanged(bool value) { PerfCoordinator.Refresh(); }
+
         internal static void Define(ModConfig config, int originalLimit)
         {
             limitManual = config.Define(LimitKey, true, Section, Text.LimitSettingLabel, Text.LimitSettingTooltip);
@@ -74,6 +95,10 @@ namespace F5SnapshotSave
             excludeManualOnCopy = config.Define(CopyKey, false, Section, Text.CopySettingLabel, Text.CopySettingTooltip);
             saveBeforeSleep = config.Define(SleepKey, false, Section, Text.SleepSettingLabel, Text.SleepSettingTooltip);
             config.Define(ExitKey, false, Section, Text.ExitSettingLabel, Text.ExitSettingTooltip);
+            BindPerformance(0, config.Define(SoldLoadKey, true, PerfSection, Text.SoldLoadLabel, Text.SoldLoadTooltip));
+            BindPerformance(1, config.Define(SoldCompactKey, true, PerfSection, Text.SoldCompactLabel, Text.SoldCompactTooltip));
+            BindPerformance(2, config.Define(EntryOptionsKey, true, PerfSection, Text.EntryOptionsLabel, Text.EntryOptionsTooltip));
+            BindPerformance(3, config.Define(GridSlotsKey, true, PerfSection, Text.GridSlotsLabel, Text.GridSlotsTooltip));
             // Entries use the native Apply flow. The copier reads the currently
             // registered value, so applied changes do not require a restart.
         }

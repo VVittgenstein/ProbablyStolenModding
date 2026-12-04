@@ -223,6 +223,7 @@ namespace F5SnapshotSave
         private static void Postfix(CustomUIWindow window, bool __state)
         {
             if (!__state) return;
+            PerfCoordinator.Refresh();
             SaveSettingsControls view = SaveSettingsControls.For(window);
             if (view == null) return;
             view.Refresh();

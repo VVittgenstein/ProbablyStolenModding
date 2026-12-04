@@ -4,7 +4,7 @@ using System.Globalization;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5ForceSave")]
-[assembly: System.Reflection.AssemblyVersion("1.9.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.9.1.0")]
 
 namespace F5ForceSave
 {
@@ -15,6 +15,7 @@ namespace F5ForceSave
         internal const string ModId = "F5ForceSave";
         internal const string LogPrefix = "[F5ForceSave] ";
         private static UnityEngine.GameObject host;
+        private static F5Listener activeListener;
 
         public void Init(ModManifest manifest)
         {
@@ -55,26 +56,63 @@ namespace F5ForceSave
 
         public void OnEnable()
         {
-            LoadIntegrity.Enable();
+            PerfCoordinator.Starting = true;
+            try
+            {
+                PerfCoordinator.Enable();
+                ExitSave.Resume();
+                ModHook.OnGameLoadedLate -= ExitSave.Loaded;
+                ModHook.OnGameLoadedLate += ExitSave.Loaded;
+                UnityEngine.Application.wantsToQuit -= ExitSave.BeforeQuit;
+                UnityEngine.Application.wantsToQuit += ExitSave.BeforeQuit;
+                ModHook.OnGameLoadedLate -= SaveExtras.OnGameLoaded;
+                ModHook.OnGameLoadedLate += SaveExtras.OnGameLoaded;
+                ModHook.OnGameLoadedLate -= QuickLoad.OnGameLoaded;
+                ModHook.OnGameLoadedLate += QuickLoad.OnGameLoaded;
+                if (host != null)
+                    return;
+                host = new UnityEngine.GameObject("F5ForceSave");
+                UnityEngine.Object.DontDestroyOnLoad(host);
+                activeListener = host.AddComponent<F5Listener>();
+            }
+            catch
+            {
+                OnDisable();
+                throw;
+            }
+            finally { PerfCoordinator.Starting = false; }
+        }
+
+        internal static void CancelInput(F5Listener source)
+        {
+            if (ReferenceEquals(activeListener, source)) QuickLoad.Reset();
+        }
+
+        internal static void HostDestroyed(F5Listener source)
+        {
+            if (!ReferenceEquals(activeListener, source)) return;
+            activeListener = null;
+            host = null;
+            StopServices();
+        }
+
+        private static void StopServices()
+        {
+            QuickLoad.Reset();
+            PerfCoordinator.Disable();
             UnityEngine.Application.wantsToQuit -= ExitSave.BeforeQuit;
-            UnityEngine.Application.wantsToQuit += ExitSave.BeforeQuit;
+            ModHook.OnGameLoadedLate -= ExitSave.Loaded;
+            ExitSave.Disable();
+            SaveExtras.ResetPending();
+            ShutterRestore.Reset();
             ModHook.OnGameLoadedLate -= SaveExtras.OnGameLoaded;
-            ModHook.OnGameLoadedLate += SaveExtras.OnGameLoaded;
             ModHook.OnGameLoadedLate -= QuickLoad.OnGameLoaded;
-            ModHook.OnGameLoadedLate += QuickLoad.OnGameLoaded;
-            if (host != null)
-                return;
-            host = new UnityEngine.GameObject("F5ForceSave");
-            UnityEngine.Object.DontDestroyOnLoad(host);
-            host.AddComponent<F5Listener>();
         }
 
         public void OnDisable()
         {
-            UnityEngine.Application.wantsToQuit -= ExitSave.BeforeQuit;
-            LoadIntegrity.Disable();
-            ModHook.OnGameLoadedLate -= SaveExtras.OnGameLoaded;
-            ModHook.OnGameLoadedLate -= QuickLoad.OnGameLoaded;
+            activeListener = null;
+            StopServices();
             if (host == null)
                 return;
             UnityEngine.Object.Destroy(host);
@@ -119,6 +157,7 @@ namespace F5ForceSave
 
         private void OnDisable()
         {
+            F5ForceSaveMod.CancelInput(this);
             try
             {
                 SaveKey.RemoveOption();
@@ -145,11 +184,13 @@ namespace F5ForceSave
             }
         }
 
+        private void OnDestroy() { F5ForceSaveMod.HostDestroyed(this); }
+
         private void OnApplicationQuit() { ExitSave.TrySave("application quit"); }
 
         private void Update()
         {
-            LoadIntegrity.Update();
+            ExitSave.ContinueInShop(EmporiumEntry.Instance, UnityEngine.Time.frameCount);
             // SuppressHotkeys is true while the game options wait for a key to bind and in the frame that ends the
             // wait, so pressing either key there binds it without saving or loading.
             if (KeyBindHelper.SuppressHotkeys || UnityEngine.Time.unscaledTime < nextAllowedTime || QuickLoad.Pending)
@@ -311,7 +352,7 @@ namespace F5ForceSave
 
         internal static void TrySave()
         {
-            if (LoadIntegrity.BlockWrites || InProgress || !QuickHistory.Handles()) return;
+            if (InProgress || !QuickHistory.Handles()) return;
             PlayerStore store = PlayerStore.HasInstance ? PlayerStore.Instance : null;
             StoreUIManager ui = StoreUIManager.Instance;
             StoreStation station = StoreStation.Instance;
@@ -333,7 +374,7 @@ namespace F5ForceSave
         internal static string SaveBeforeSleep(out bool saved)
         {
             saved = false;
-            if (LoadIntegrity.BlockWrites || InProgress) return null;
+            if (InProgress) return null;
             PlayerStore store = PlayerStore.HasInstance ? PlayerStore.Instance : null;
             StoreStation station = StoreStation.Instance;
             EmporiumEntry entry = EmporiumEntry.Instance;
@@ -345,7 +386,7 @@ namespace F5ForceSave
         internal static string SaveOnExit(out bool saved)
         {
             saved = false;
-            if (LoadIntegrity.BlockWrites || InProgress) return Text.LoadWarningTitle();
+            if (InProgress || !PlayerStore.HasInstance || StoreStation.Instance == null || EmporiumEntry.Instance == null || StoreUIManager.Instance == null) return Text.OutsideStore();
             return Save(PlayerStore.Instance, StoreStation.Instance, EmporiumEntry.Instance, false, out saved, true);
         }
 
@@ -387,6 +428,8 @@ namespace F5ForceSave
         // withReturnPoint: the refusals that name the save a quit would return to (the newest save of the slot) do so.
         private static string Refusal(PlayerStore store, EmporiumEntry entry, bool withReturnPoint)
         {
+            if (ShutterRestore.Busy())
+                return Text.ShutterMoving();
             if (ModHelper.IsOutsideStore())
                 return Text.OutsideStore();
 
@@ -486,65 +529,113 @@ namespace F5ForceSave
         }
 
         // ModHook.OnGameLoadedLate: PlayerStore and the store inventories have just been read from the slot file.
-        internal static void OnGameLoaded()
+        internal static EmporiumEntry PendingEntry;
+        internal static void ResetPending()
         {
+            pendingGeneration++;
+            ShutterRestore.SkipMorningReport = false;
+            PendingEntry = null;
             PendingOpenShutter = false;
             PendingShowFrontArea = false;
             PendingQueue = null;
+        }
+
+        private static long pendingGeneration;
+        private sealed class PendingBatch
+        {
+            internal bool Open, Front, SkipReport;
+            internal List<CustomerQueue.Entry> Queue;
+        }
+
+        internal static void OnGameLoaded()
+        {
+            ResetPending();
+            long request = pendingGeneration;
             try
             {
-                PlayerStore store = PlayerStore.Instance;
-                StoreStation station = StoreStation.Instance;
-                EmporiumEntry entry = EmporiumEntry.Instance;
-                if (store == null || station == null || entry == null || !ModHelper.HasModData(F5ForceSaveMod.ModId, DayKey))
-                    return;
-
-                int day = ParseInt(Get(DayKey), -1);
-                int state = ParseInt(Get(StateKey), -1);
-                if (day != station.dayCounter || state != (int)store.storeState)
-                {
-                    UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "extra save data for day " + day + " state " + state
-                        + " does not match the loaded day " + station.dayCounter + " state " + (int)store.storeState + "; not applied");
-                    Clear();
-                    return;
-                }
-
-                store.correctReportFileToday = Get(ReportFiledKey) == "1";
-                store.wantedPersonVisitedToday = Get(WantedVisitedKey) == "1";
-                store.wantedPersonVisitedName = Get(WantedNameKey);
-                store.wantedPersonVisitedId = Get(WantedIdKey);
-                store.callNextWhenPossible = Get(CallNextKey) == "1";
-
-                string frontCounter = Get(FrontCounterKey);
-                if (!string.IsNullOrEmpty(frontCounter))
-                {
-                    store.DecodeSaveItem(frontCounter, entry.frontInvinvElement);
-                    PendingShowFrontArea = true;
-                }
-
-                if (store.storeState == PlayerStore.StoreState.OPEN)
-                {
-                    PendingOpenShutter = true;
-                    PendingShowFrontArea = true;
-                }
-
-                // Saves made before 1.2.0 have no queue entry; their waiting customers were not stored.
-                string queue = ModHelper.HasModData(F5ForceSaveMod.ModId, QueueKey) ? Get(QueueKey) : null;
-                List<CustomerQueue.Entry> waiting = queue != null ? CustomerQueue.Decode(queue) : null;
-                if (waiting != null && waiting.Count > 0)
-                    PendingQueue = waiting;
-                if (queue == null && store.storeState == PlayerStore.StoreState.OPEN)
-                    UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "this F5 save was made while open by a version before 1.2.0; the customers waiting at that time were not stored");
-
-                LoadIntegrity.MarkWhenComplete();
-                UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "restored an F5 save of day " + day + " in state " + store.storeState
-                    + "; front counter items: " + (string.IsNullOrEmpty(frontCounter) ? "none" : entry.frontInvinvElement.childItems.Count.ToString(CultureInfo.InvariantCulture))
-                    + "; waiting customers: " + (waiting != null ? waiting.Count.ToString(CultureInfo.InvariantCulture) : "not stored"));
-                Clear();
+                var entry = EmporiumEntry.Instance;
+                if (entry == null) return;
+                var batch = new PendingBatch();
+                ReadBatch(entry, batch);
+                if (request != pendingGeneration || !ReferenceEquals(entry, EmporiumEntry.Instance)) return;
+                PendingOpenShutter = batch.Open;
+                PendingShowFrontArea = batch.Front;
+                PendingQueue = batch.Queue;
+                PendingEntry = entry;
+                ShutterRestore.SkipMorningReport = batch.SkipReport;
             }
             catch (Exception e)
             {
-                LoadIntegrity.Fail("restoring the F5 save data: " + e);
+                if (request == pendingGeneration) { ResetPending(); ShutterRestore.SkipMorningReport = false; }
+                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "restoring the F5 save data failed: " + e);
+            }
+        }
+
+        private static void ReadBatch(EmporiumEntry entry, PendingBatch batch)
+        {
+            if (!QuickHistory.Handles() || !PlayerStore.HasInstance) return;
+            PlayerStore store = PlayerStore.Instance;
+            StoreStation station = StoreStation.Instance;
+            if (store == null || station == null || entry == null || !ModHelper.HasModData(F5ForceSaveMod.ModId, DayKey))
+                return;
+
+            var shutterState = ShutterRestore.ReadState(store.storeState, station.dayCounter);
+            batch.SkipReport = shutterState.HasValue;
+            batch.Open = shutterState == PlayerStore.StoreState.OPEN;
+            batch.Front = batch.Open;
+            int day = ParseInt(Get(DayKey), -1);
+            int state = ParseInt(Get(StateKey), -1);
+            if (day != station.dayCounter || state != (int)store.storeState)
+            {
+                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "extra save data for day " + day + " state " + state
+                    + " does not match the loaded day " + station.dayCounter + " state " + (int)store.storeState + "; not applied");
+                Clear();
+                return;
+            }
+
+            store.correctReportFileToday = Get(ReportFiledKey) == "1";
+            store.wantedPersonVisitedToday = Get(WantedVisitedKey) == "1";
+            store.wantedPersonVisitedName = Get(WantedNameKey);
+            store.wantedPersonVisitedId = Get(WantedIdKey);
+            store.callNextWhenPossible = Get(CallNextKey) == "1";
+
+            string frontCounter = Get(FrontCounterKey);
+            if (!string.IsNullOrEmpty(frontCounter))
+            {
+                store.DecodeSaveItem(frontCounter, entry.frontInvinvElement);
+                batch.Front = true;
+            }
+
+
+            // Saves made before 1.2.0 have no queue entry; their waiting customers were not stored.
+            string queue = ModHelper.HasModData(F5ForceSaveMod.ModId, QueueKey) ? Get(QueueKey) : null;
+            List<CustomerQueue.Entry> waiting = queue != null ? CustomerQueue.Decode(queue) : null;
+            if (waiting != null && waiting.Count > 0)
+                batch.Queue = waiting;
+            if (queue == null && store.storeState == PlayerStore.StoreState.OPEN)
+                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "this F5 save was made while open by a version before 1.2.0; the customers waiting at that time were not stored");
+
+            MarkLoadedSave(store);
+            UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "restored an F5 save of day " + day + " in state " + store.storeState
+                + "; front counter items: " + (string.IsNullOrEmpty(frontCounter) ? "none" : entry.frontInvinvElement.childItems.Count.ToString(CultureInfo.InvariantCulture))
+                + "; waiting customers: " + (waiting != null ? waiting.Count.ToString(CultureInfo.InvariantCulture) : "not stored"));
+            Clear();
+        }
+
+        // 1.8.0: the loaded save holds F5 data; its record in the save index gets the mark if it has none (QuickMark).
+        private static void MarkLoadedSave(PlayerStore store)
+        {
+            try
+            {
+                NewGameData data = NewGameData.Instance;
+                int slot = data != null ? data.saveSlot : store.saveSlotId;
+                string file = data != null ? data.saveFile : null;
+                if (QuickMark.EnsureMarked(slot, file))
+                    UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "marked the loaded F5 save as an F5 save in the save index: slot " + slot + ", " + (string.IsNullOrEmpty(file) ? "the slot file" : file));
+            }
+            catch (Exception e)
+            {
+                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "marking the loaded F5 save in the save index failed: " + e);
             }
         }
 
@@ -674,18 +765,15 @@ namespace F5ForceSave
     {
         internal static bool Loading;
 
-        [HarmonyPriority(Priority.First)]
-        private static bool Prefix()
+        private static void Prefix()
         {
-            Loading = LoadIntegrity.BeginLoad();
-            return Loading;
+            Loading = true;
+            PerfCoordinator.Refresh();
         }
 
-        [HarmonyPriority(Priority.Last)]
-        private static Exception Finalizer(PlayerStore __instance, bool __runOriginal, Exception __exception)
+        private static Exception Finalizer(Exception __exception)
         {
             Loading = false;
-            LoadIntegrity.EndLoad(__instance, __runOriginal, __exception);
             return __exception;
         }
     }
@@ -705,7 +793,7 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(StartOfDayUIManager), nameof(StartOfDayUIManager.ShowMorningReport))]
     internal static class ShowMorningReportPatch
     {
-        private static bool Prefix() { return !LoadIntegrity.SuppressReport; }
+        private static bool Prefix() { return !ShutterRestore.InEntry || !ShutterRestore.SkipMorningReport || !QuickHistory.Handles(); }
     }
 
     // EmporiumEntry.Start loads the save (PlayerStore.LoadGame, which raises ModHook.OnGameLoadedLate) and calls
@@ -718,84 +806,59 @@ namespace F5ForceSave
     internal static class EmporiumStartPatch
     {
         [HarmonyPriority(Priority.First)]
-        private static bool Prefix() { return LoadIntegrity.BeginStart(); }
+        private static void Prefix(EmporiumEntry __instance)
+        {
+            SaveExtras.ResetPending();
+            ExitSave.BeginEntry(__instance);
+            PerfCoordinator.Refresh();
+            ShutterRestore.Reset();
+            ShutterRestore.InEntry = true;
+        }
 
         [HarmonyPriority(Priority.Last)]
         private static Exception Finalizer(EmporiumEntry __instance, bool __runOriginal, Exception __exception)
         {
-            LoadIntegrity.EndStart(__instance, __runOriginal, __exception);
-            if (__runOriginal && __exception == null && !LoadIntegrity.BlockWrites) MorningReport.RestoreDisplay();
+            ShutterRestore.InEntry = false;
+            ShutterRestore.SkipMorningReport = false;
+            bool success = __runOriginal && __exception == null;
+            ExitSave.FinishEntry(__instance, success);
+            if (!success) SaveExtras.ResetPending();
+            else if (QuickHistory.Handles() && PlayerStore.HasInstance) MorningReport.RestoreDisplay();
             return __exception;
         }
     }
 
-    // On the first shutter update after an F5 save is loaded (the store scene has finished starting), the
-    // waiting customers are put back. After an F5 save made while open is loaded, the shutter starts closed and
-    // the front counter hidden; the door is then opened with the game's own animation and the front area is
-    // shown. The opening logic of the day (customer generation) is not run again.
-    // While the door animation runs, StoreShutterButton.OpenShutter keeps the shutter button locked
-    // (PlayerStore.lockShutterButtonFlag); when it ends, the game unlocks the button and deactivates
-    // blockerMaskObject. That image (BlockerMask in the scene, active from the start and again whenever the
-    // shutter closes) covers the shop window and receives the clicks aimed at the vending machine and the
-    // water vending machine outside. The door opened here goes through the same steps.
+    // Restore saved shop contents and the open view after the scene has started.
     [HarmonyPatch(typeof(StoreShutterButton), "Update")]
     internal static class ShutterUpdatePatch
     {
-        private static void Postfix(StoreShutterButton __instance, bool ___isClosed, float ___duration)
+        private static void Postfix(StoreShutterButton __instance, ref bool ___isClosed)
         {
-            if (LoadIntegrity.BlockWrites && !LoadIntegrity.Restoring) return;
-            try
-            {
-                Apply(__instance, ___isClosed, ___duration);
-                LoadIntegrity.ContentsFinished();
-            }
-            catch (Exception e) { LoadIntegrity.Fail("restoring the shop contents: " + e); }
-        }
-
-        private static void Apply(StoreShutterButton __instance, bool ___isClosed, float ___duration)
-        {
+            if (!ReferenceEquals(__instance, StoreShutterButton.Instance)) return;
             if (!SaveExtras.PendingOpenShutter && !SaveExtras.PendingShowFrontArea && SaveExtras.PendingQueue == null)
                 return;
+            if (SaveExtras.PendingEntry == null || !ReferenceEquals(SaveExtras.PendingEntry, EmporiumEntry.Instance))
+            {
+                SaveExtras.ResetPending();
+                return;
+            }
+            if (!QuickHistory.Handles() || !PlayerStore.HasInstance) return;
+            bool open = SaveExtras.PendingOpenShutter, front = SaveExtras.PendingShowFrontArea;
             List<CustomerQueue.Entry> queue = SaveExtras.PendingQueue;
-            SaveExtras.PendingQueue = null;
+            SaveExtras.ResetPending();
             if (queue != null)
                 CustomerQueue.Restore(PlayerStore.Instance, queue);
             try
             {
-                if (SaveExtras.PendingOpenShutter && ___isClosed)
-                    OpenDoor(__instance, ___duration);
-                if (SaveExtras.PendingShowFrontArea && EmporiumEntry.Instance != null)
+                if (open)
+                    ShutterRestore.OpenView(__instance, ref ___isClosed);
+                if (front && EmporiumEntry.Instance != null)
                     EmporiumEntry.Instance.ShowFrontArea();
             }
             catch (Exception e)
             {
-                LoadIntegrity.Fail("restoring the open shop view failed: " + e);
+                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "restoring the open shop view failed: " + e);
             }
-            finally
-            {
-                SaveExtras.PendingOpenShutter = false;
-                SaveExtras.PendingShowFrontArea = false;
-            }
-        }
-
-        private static void OpenDoor(StoreShutterButton shutter, float duration)
-        {
-            PlayerStore store = PlayerStore.Instance;
-            if (store != null)
-                store.lockShutterButtonFlag++;
-            shutter.ToggleShutterDoor();
-            ModHelper.StartCoroutine(F5ForceSaveMod.ModId, MetaHelper.WaitAndDo(duration, () => FinishOpening(shutter)));
-        }
-
-        // The steps of the callback that StoreShutterButton.OpenShutter schedules after the door animation.
-        private static void FinishOpening(StoreShutterButton shutter)
-        {
-            PlayerStore store = PlayerStore.Instance;
-            if (store != null)
-                store.lockShutterButtonFlag--;
-            if (shutter != null && shutter.blockerMaskObject != null)
-                shutter.blockerMaskObject.gameObject.SetActive(false);
-            UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "door animation finished; shutter button unlocked and the shop window cleared for clicks");
         }
     }
 
@@ -1014,7 +1077,7 @@ namespace F5ForceSave
             return locale != null ? locale.Identifier.Code : null;
         }
 
-        private static string T(string zh, string en, string ru)
+        internal static string T(string zh, string en, string ru)
         {
             string code = LanguageCode();
             if (code != null && code.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
@@ -1332,32 +1395,71 @@ namespace F5ForceSave
                 "Если включено, при выходе в главное меню или из игры в магазине сначала делается сохранение F5: на экране загрузки оно помечено «| F5», " + key + " загружает его, и оно учитывается в числе хранимых сохранений F5.") + PlusNote();
         }
 
-        internal static string LoadWarningTitle()
+        internal static string SoldLoadLabel()
         {
-            return T("读档异常",
-                "Incomplete load",
-                "Загрузка не завершена");
+            return T("已售物品读档与开门加速",
+                "Faster sold-item load and opening",
+                "Ускорение загрузки и открытия для проданного");
         }
 
-        internal static string LoadWarning()
+        internal static string SoldLoadTooltip()
         {
-            return T("本次读档未能完整完成（可能由存档异常或其他 Mod 报错中断）。\n为避免损坏原存档，已暂停本次会话的存档与删档操作。\n请返回主菜单重新读档，或重启游戏。",
-                "This load did not complete properly (a save issue or another mod error may have interrupted it).\nSaving and save deletion are blocked to protect your original save.\nReturn to the main menu and load again, or restart the game.",
-                "Загрузка сохранения завершилась не полностью (возможна ошибка файла или другого мода).\nСохранение и удаление заблокированы для защиты исходных файлов.\nВернитесь в главное меню и загрузите сохранение снова или перезапустите игру.");
+            return T("勾选时，在售出大量物品时加速读档恢复已售物品记录、单次多件出售登记与次日开门结算，不改变任何存档内容或结算结果。取消勾选后按游戏原版方式处理。点“{Apply}”后生效，不需要重启游戏。",
+                "When on, speeds up restoring sold items on load, recording multi-item sales, and next-day shop opening when many items have been sold, without changing save files or game outcomes. When off, uses the game's original handling. Takes effect after \"{Apply}\", without a restart.",
+                "Если включено, ускоряет восстановление проданных предметов при загрузке, запись групповых продаж и расчёт при открытии магазина на следующий день при большом числе продаж без изменения файлов сохранений и игровых результатов. Если выключено, используется исходная обработка игры. Действует после «{Apply}», без перезапуска.").Replace("{Apply}", ApplyName()) + PlusNote();
         }
 
-        internal static string PreloadWarningTitle()
+        internal static string SoldCompactLabel()
         {
-            return T("无法读取所选存档",
-                "Cannot load selected save",
-                "Не удалось загрузить сохранение");
+            return T("已售物品存档体积精简",
+                "Compact sold-item save data",
+                "Сжатие данных о проданных предметах");
         }
 
-        internal static string PreloadWarning()
+        internal static string SoldCompactTooltip()
         {
-            return T("所选存档文件缺失或已损坏，本次读档已取消。\n当前游戏状态与其余存档未被改动。",
-                "The selected save file is missing or damaged, so loading was cancelled.\nYour current state and other save files were not changed.",
-                "Выбранный файл сохранения отсутствует или повреждён, загрузка отменена.\nТекущее состояние игры и остальные сохранения не изменены.");
+            return T("勾选时，在已售物品数据较大时精简其中的默认标签字段以减小存档体积，校验还原完全一致后才会替换，不改变物品数据，关闭或卸载本 Mod 后游戏原版仍可直接读取。取消勾选后按游戏原版方式写入。点“{Apply}”后生效，不需要重启游戏。",
+                "When on, omits default tag fields in large sold-item save data to reduce save file size, replacing the text only after verifying an identical round-trip; item data stays unchanged and vanilla saves remain directly readable if disabled or uninstalled. When off, writes the game's original format. Takes effect after \"{Apply}\", without a restart.",
+                "Если включено, при большом объёме данных о проданных предметах опускает поля тегов со значениями по умолчанию для уменьшения файла сохранения, выполняя замену только после проверки точного совпадения; данные предметов не меняются, и обычная игра читает сохранение напрямую даже после отключения или удаления мода. Если выключено, используется исходный формат игры. Действует после «{Apply}», без перезапуска.").Replace("{Apply}", ApplyName()) + PlusNote();
+        }
+
+        internal static string EntryOptionsLabel()
+        {
+            return T("进店跳过未改动设置重复写盘",
+                "Skip unchanged settings writes on load",
+                "Пропуск повторной записи настроек при входе");
+        }
+
+        internal static string EntryOptionsTooltip()
+        {
+            return T("勾选时，进入店铺且音量、画面与按键设置均与已保存记录一致时，跳过进店时的重复磁盘写入，保留全部画面与音频应用效果；在游戏选项中点击应用时仍照常保存。取消勾选后按游戏原版方式写盘。点“{Apply}”后生效，不需要重启游戏。",
+                "When on, skips redundant disk writes on entering the shop when audio, display, and key bind settings already match the saved file, while keeping all runtime audio and display effects; applying changes in the game options still writes normally. When off, uses the game's original writes. Takes effect after \"{Apply}\", without a restart.",
+                "Если включено, при входе в магазин пропускает повторную запись на диск, если настройки звука, экрана и клавиш уже совпадают с сохранённым файлом, сохраняя все эффекты звука и экрана; применение изменений в настройках игры по-прежнему сохраняется как обычно. Если выключено, используется исходная запись игры. Действует после «{Apply}», без перезапуска.").Replace("{Apply}", ApplyName()) + PlusNote();
+        }
+
+        internal static string GridSlotsLabel()
+        {
+            return T("仓库槽位查询零拷贝加速",
+                "Faster inventory slot lookups",
+                "Ускорение поиска слотов инвентаря");
+        }
+
+        internal static string GridSlotsTooltip()
+        {
+            return T("勾选时，在查询仓库格子槽位与遍历容器子项时减少多余的整表复制，降低大量物品时的卡顿与内存分配，不改变物品排列或逻辑结果。取消勾选后按游戏原版方式处理。点“{Apply}”后生效，不需要重启游戏。",
+                "When on, reduces redundant full-list copies during inventory slot lookups and container scans to cut stutters and memory allocation with many items, without changing item layout or game logic. When off, uses the game's original handling. Takes effect after \"{Apply}\", without a restart.",
+                "Если включено, уменьшает лишние копирования полных списков при поиске слотов и обходе контейнеров, снижая подтормаживания и выделение памяти при большом числе предметов без изменения расположения предметов и игровой логики. Если выключено, используется исходная обработка игры. Действует после «{Apply}», без перезапуска.").Replace("{Apply}", ApplyName()) + PlusNote();
+        }
+
+        internal static string ShutterMoving()
+        {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("卷帘门正在移动，停稳后再存档。",
+                "Wait until the shutter stops moving before saving.",
+                "Дождитесь остановки ворот перед сохранением.");
+            return T("卷帘门正在移动，停稳后再按 {key}。",
+                "Wait until the shutter stops moving, then press {key}.",
+                "Дождитесь остановки ворот и нажмите {key}.").Replace("{key}", SaveKey.Name());
         }
 
         internal static string NoKey() { return T("无", "None", "Нет"); }

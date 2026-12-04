@@ -59,7 +59,7 @@ namespace F5SnapshotSave
         {
             try
             {
-                if (LoadIntegrity.BlockWrites || !ModHelper.IsModRunning(FilterId) || !PlayerStore.HasInstance ||
+                if (!ModHelper.IsModRunning(FilterId) || !PlayerStore.HasInstance ||
                     !ReferenceEquals(__instance, PlayerStore.Instance) || EmporiumEntry.Instance == null)
                     return;
                 var patches = Harmony.GetPatchInfo(__originalMethod)?.Prefixes;
