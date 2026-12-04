@@ -4,15 +4,19 @@ Seven complete mod build projects for [Probably Stolen](https://store.steampower
 
 本仓库包含七个 Mod 的完整构建工程：C# 源码、模组清单、构建脚本和运行所需资源。编译引用本机已安装游戏的程序集。
 
-| Project | Version | Function | Steam Workshop |
-|---|---|---|---|
-| [F5ForceSave](F5ForceSave/) | 1.9.0 | F5 quick save / F5 存档 | [3828962908](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) |
-| [F5SnapshotSave](F5SnapshotSave/) | 0.8.3 | F5 quick save with more runtime state / F5 存档加强版 | [3831061477](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477) |
-| [GunsmithExpansion](GunsmithExpansion/) | 0.8.4 | Gunsmith expansion / 枪匠拓展 | [3833272785](https://steamcommunity.com/sharedfiles/filedetails/?id=3833272785) |
-| [GunsmithExpansion2077](GunsmithExpansion2077/) | 0.7.3 | Four additional guns for Gunsmith Expansion / 枪匠拓展 2077 附加包 | [3836151420](https://steamcommunity.com/sharedfiles/filedetails/?id=3836151420) |
-| [KeptShotgun](KeptShotgun/) | 1.2.0 | Armed robbery and intimidation / 持枪抢劫与威胁议价 | [3830273949](https://steamcommunity.com/sharedfiles/filedetails/?id=3830273949) |
-| [MentorNoteAutoFile](MentorNoteAutoFile/) | 1.1.1 | Automatically file mentor notes / 导师笔记自动收进手册 | [3828962954](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962954) |
-| [Moneylending](Moneylending/) | 1.6.0 | Moneylending / 放贷 | [3830603988](https://steamcommunity.com/sharedfiles/filedetails/?id=3830603988) |
+| Project | Version | Function | Steam Workshop | Nexus Mods | VirusTotal |
+|---|---|---|---|---|---|
+| [F5ForceSave](F5ForceSave/) | 1.9.0 | F5 quick save / F5 存档 | [3828962908](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | [1577](https://www.nexusmods.com/probablystolen/mods/1577) | - |
+| [F5SnapshotSave](F5SnapshotSave/) | 0.8.3 | F5 quick save with more runtime state / F5 存档加强版 | [3831061477](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477) | [1578](https://www.nexusmods.com/probablystolen/mods/1578) | - |
+| [GunsmithExpansion](GunsmithExpansion/) | 0.8.4 | Gunsmith expansion / 枪匠拓展 | [3833272785](https://steamcommunity.com/sharedfiles/filedetails/?id=3833272785) | [1575](https://www.nexusmods.com/probablystolen/mods/1575) | [0/40 (v0.8.4)](https://www.virustotal.com/gui/file/90a95e5c659f672f5fe20d7471ef1be0a0a9a6db24129780a682ced1d48e95c1) |
+| [GunsmithExpansion2077](GunsmithExpansion2077/) | 0.7.3 | Four additional guns for Gunsmith Expansion / 枪匠拓展 2077 附加包 | [3836151420](https://steamcommunity.com/sharedfiles/filedetails/?id=3836151420) | [1576](https://www.nexusmods.com/probablystolen/mods/1576) | [0/66 (v0.7.3)](https://www.virustotal.com/gui/file/0ce79d48150f0fb91caafca75cef28e22c272c1958bf5c2a57943969f317fb99) |
+| [KeptShotgun](KeptShotgun/) | 1.2.0 | Armed robbery and intimidation / 持枪抢劫与威胁议价 | [3830273949](https://steamcommunity.com/sharedfiles/filedetails/?id=3830273949) | [1580](https://www.nexusmods.com/probablystolen/mods/1580) | [0/55 (v1.2.0)](https://www.virustotal.com/gui/file/9a96886e47ce26364ec8e3ce5e590265d9fb3a5a44dc391c482958afba662f7f) |
+| [MentorNoteAutoFile](MentorNoteAutoFile/) | 1.1.1 | Automatically file mentor notes / 导师笔记自动收进手册 | [3828962954](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962954) | [1581](https://www.nexusmods.com/probablystolen/mods/1581) | [0/66 (v1.1.1)](https://www.virustotal.com/gui/file/ec36948f9a404fb919dd6b253f55eb73110244f73c27b22f64c5f75f9d8b3cb2) |
+| [Moneylending](Moneylending/) | 1.6.0 | Moneylending / 放贷 | [3830603988](https://steamcommunity.com/sharedfiles/filedetails/?id=3830603988) | [1579](https://www.nexusmods.com/probablystolen/mods/1579) | [0/66 (v1.6.0)](https://www.virustotal.com/gui/file/94003c18a7509a38b82c73b4cc49d2d9d2142f0937e155eab58b0afbafe58e5a) |
+
+Each VirusTotal link in the table points to the VirusTotal scan report for the corresponding published mod package (identified by its SHA-256 hash).
+
+表中各条 VirusTotal 链接分别指向对应公开发布模组包的 VirusTotal 检测报告（按发布包 SHA-256 定位）。
 
 The [open_beta](open_beta/) folder holds a variant of F5SnapshotSave for the game's open_beta branch. It is not published on the Workshop, has not been tested on open_beta and gets no timely support; see its README.
 
