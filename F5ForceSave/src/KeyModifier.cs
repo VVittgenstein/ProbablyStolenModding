@@ -90,13 +90,14 @@ namespace F5ForceSave
         // The key as messages name it: the game's name of the key (KeyBindHelper.KeyName), after "Ctrl+" and the like.
         internal string Name(UnityEngine.KeyCode key)
         {
+            if (key == UnityEngine.KeyCode.None) return Text.NoKey();
             string name = KeyBindHelper.KeyName(key);
             return Current == KeyModifier.None ? name : Names[(int)Current] + "+" + name;
         }
 
         internal bool Pressed(UnityEngine.KeyCode key)
         {
-            return UnityEngine.Input.GetKeyDown(key) && Holds(Current, key);
+            return key != UnityEngine.KeyCode.None && UnityEngine.Input.GetKeyDown(key) && Holds(Current, key);
         }
 
         internal static bool Holds(KeyModifier wanted, UnityEngine.KeyCode key)

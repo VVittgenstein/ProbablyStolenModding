@@ -23,10 +23,10 @@ namespace F5ForceSave
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void AfterLoad(MethodBase __originalMethod)
         {
-            if (!ModHelper.IsModRunning(FilterId))
-                return;
             try
             {
+                if (!ModHelper.IsModRunning(FilterId))
+                    return;
                 if (SnapshotOwnsHook(Harmony.GetPatchInfo(__originalMethod)?.Postfixes, nameof(AfterLoad)))
                     return;
                 Type entry = EntryType();
@@ -57,11 +57,11 @@ namespace F5ForceSave
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void BeforeSave(PlayerStore __instance, MethodBase __originalMethod)
         {
-            if (!ModHelper.IsModRunning(FilterId) || !PlayerStore.HasInstance ||
-                !ReferenceEquals(__instance, PlayerStore.Instance) || EmporiumEntry.Instance == null)
-                return;
             try
             {
+                if (LoadIntegrity.BlockWrites || !ModHelper.IsModRunning(FilterId) || !PlayerStore.HasInstance ||
+                    !ReferenceEquals(__instance, PlayerStore.Instance) || EmporiumEntry.Instance == null)
+                    return;
                 var patches = Harmony.GetPatchInfo(__originalMethod)?.Prefixes;
                 if (SnapshotOwnsHook(patches, nameof(BeforeSave)))
                     return;

@@ -17,6 +17,8 @@ namespace F5ForceSave
         internal const string CopyKey = "exclude_manual_on_copy";
         // T-031: the save before sleeping (SleepSave), off by default.
         internal const string SleepKey = "save_before_sleep";
+        internal const string ExitKey = "save_on_exit";
+        internal static bool SaveOnExit { get { return (ModConfig.Find(F5ForceSaveMod.ModId)?.Get(ExitKey) as ConfigEntry<bool>)?.Value ?? false; } }
         private const string Section = "存档 / Saves / Сохранения";
         private static ConfigEntry<bool> limitManual;
         private static ConfigEntry<bool> matchGame;
@@ -71,6 +73,7 @@ namespace F5ForceSave
                 Text.CountSettingLabel, 1, MaxManualLimit, Text.CountSettingTooltip);
             excludeManualOnCopy = config.Define(CopyKey, false, Section, Text.CopySettingLabel, Text.CopySettingTooltip);
             saveBeforeSleep = config.Define(SleepKey, false, Section, Text.SleepSettingLabel, Text.SleepSettingTooltip);
+            config.Define(ExitKey, false, Section, Text.ExitSettingLabel, Text.ExitSettingTooltip);
             // Entries use the native Apply flow. The copier reads the currently
             // registered value, so applied changes do not require a restart.
         }

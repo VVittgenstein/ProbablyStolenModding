@@ -551,7 +551,7 @@ namespace F5SnapshotSave
 
         // The time the game recorded for the save that was loaded: the slot's history entry of NewGameData.saveFile
         // when an earlier save was loaded, otherwise the slot's own record. False when there is no record; the snapshot
-        // is then used, as before. A history file missing from the history list is checked against the slot's record.
+        // is then used, as before. A history file missing from the index uses the timestamp in its own name.
         private static bool LoadedSaveTime(int slot, out DateTime saved, out string which)
         {
             saved = DateTime.MinValue;
@@ -574,13 +574,15 @@ namespace F5SnapshotSave
                             }
                         }
                     }
-                    which = "slot (" + file + " is not in the history list)";
+                    which = file;
                 }
                 catch (Exception e)
                 {
-                    UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "reading the history of slot " + slot + " failed; the snapshot is checked against the slot's newest save: " + e);
-                    which = "slot";
+                    UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "reading the history of slot " + slot + " failed: " + e);
+                    which = file;
                 }
+                int owner, day;
+                return SaveFiles.TryParseHistoryName(System.IO.Path.GetFileNameWithoutExtension(file), out owner, out day, out saved) && owner == slot;
             }
             SavePreviewData preview = SaveFiles.IndexLoad<SavePreviewData>("preview_" + slot, null);
             if (preview == null)

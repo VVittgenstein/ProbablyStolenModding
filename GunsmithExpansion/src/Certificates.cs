@@ -252,6 +252,8 @@ namespace GunsmithExpansion
 
         private static StoreClient CreateRepairCustomer()
         {
+            if (Rank() <= 0 || DisplayedCertificateId() == null)
+                return null;
             int roll = rng.Next(230);
             string kind = roll < 100 ? "LL" : roll < 190 ? "Merc" : "UL";
             StoreClient client = null;
@@ -263,11 +265,7 @@ namespace GunsmithExpansion
             {
                 GunsmithMod.Warn("repair customer not created: " + e.Message);
             }
-            if (client != null)
-                return client;
-            // HandleNormalClient credits the predicted ID for any non-null result, including a placeholder.
-            // Leave a failed guaranteed roll open for OnRolled to retry.
-            return Chance() >= 100 ? null : Reservations.Nobody();
+            return client;
         }
 
         internal static void OnRepairAccepted(GunOrderData order)
@@ -338,13 +336,13 @@ namespace GunsmithExpansion
         // Each morning, with the game's appraisal promotion (AppraisalRankHelper.HandlePromotionClient).
         internal static void HandlePromotion(StoreClientManager manager)
         {
-            if (manager == null || !PromotionReady())
-                return;
-            int day = ModHelper.GetModDataInt(GunsmithMod.ModId, PromotionDayKey, -1);
-            if (day < 0 || day > Today())
-                return;
-            manager.AddClient(CreateGuildMember());
-            GunsmithMod.Log("the gunsmiths' guild member comes today");
+            if (manager == null) return;
+            StoreClient member = CreateGuildMember();
+            if (member != null)
+            {
+                manager.AddClient(member);
+                GunsmithMod.Log("the gunsmiths' guild member comes today");
+            }
         }
 
         // A restored customer already contains its sprite key and does not run its factory again.
@@ -394,6 +392,9 @@ namespace GunsmithExpansion
 
         private static StoreClient CreateGuildMember()
         {
+            int day = ModHelper.GetModDataInt(GunsmithMod.ModId, PromotionDayKey, -1);
+            if (!PromotionReady() || day < 0 || day > Today())
+                return null;
             var client = new StoreClient();
             client.identifier = GuildMemberId;
             // not to be shot, as the game's appraisal board member who offers a promotion (StoreClientListAppraisal.CreatePromotionOffer;

@@ -60,7 +60,7 @@ namespace F5SnapshotSave
             return true;
         }
 
-        // The keys taken from the game's key capture (KeyBindHelper.CaptureKeys): every keyboard key (above None and below
+        // None disables the shortcut. Other choices are taken from the game's key capture (KeyBindHelper.CaptureKeys): every keyboard key (above None and below
         // Mouse0) except Escape, which cancels the capture, and the mouse's side buttons Mouse3 to Mouse6, which the capture
         // also returns since the game 1.0.0.12 and which the game's rows show as "Mouse 4" to "Mouse 7". The left button is
         // reserved by the game and its own rows use the right button and the wheel button; those three are not taken.
@@ -68,7 +68,7 @@ namespace F5SnapshotSave
         {
             if (key >= UnityEngine.KeyCode.Mouse3 && key <= UnityEngine.KeyCode.Mouse6)
                 return true;
-            return key > UnityEngine.KeyCode.None && key < UnityEngine.KeyCode.Mouse0 && key != UnityEngine.KeyCode.Escape;
+            return key >= UnityEngine.KeyCode.None && key < UnityEngine.KeyCode.Mouse0 && key != UnityEngine.KeyCode.Escape;
         }
 
         // In KeyCode order. Names that share a value (RightMeta, RightCommand and RightApple, for example) appear
@@ -113,7 +113,7 @@ namespace F5SnapshotSave
         internal static void AddOption()
         {
             GameOptionRegistry.EnsureVanilla();
-            ModHelper.AddGameOptionKeyBind(F5SnapshotSaveMod.ModId, GameOptionRegistry.SECTION_KEYBIND, OptionId, Text.KeyOptionLabel, () => Current, Set);
+            ModHelper.AddGameOptionKeyBind(F5SnapshotSaveMod.ModId, GameOptionRegistry.SECTION_KEYBIND, OptionId, Text.KeyOptionLabel, () => Current, Set, Text.ClearKeyHint);
             Modifier.AddOption();
         }
 

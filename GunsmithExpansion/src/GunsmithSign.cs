@@ -98,6 +98,8 @@ namespace GunsmithExpansion
         {
             try
             {
+                if (EmporiumEntry.Instance?.showcaseElement == null || !ShowcaseHelper.IsShowcaseContainItemById(Id))
+                    return null;
                 List<Func<StoreClient>> tasks = Tasks();
                 while (tasks.Count > 0)
                 {
@@ -112,7 +114,7 @@ namespace GunsmithExpansion
             {
                 GunsmithMod.Warn("gunsmith sign customer not created: " + e.Message);
             }
-            return Reservations.Nobody();
+            return null;
         }
 
         // The faction kind of a sign customer, up to the highest weapon permit given: the game's permits bring lower level buyers with permit I,

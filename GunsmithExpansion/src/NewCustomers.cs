@@ -191,13 +191,15 @@ namespace GunsmithExpansion
         {
             try
             {
+                if (k == null || !k.Allowed() || k.Wants == null || k.Wants.Length == 0)
+                    return null;
                 GunOrderData order = NewOrder(k);
                 return k.StandsFor == "LL" ? StoreClientListGun.CreateLLGunBuyer(order) : StoreClientListGun.CreateMercGunBuyer(order);
             }
             catch (Exception e)
             {
                 GunsmithMod.Warn(k.En + " not created: " + e.Message);
-                return Reservations.Nobody();
+                return null;
             }
         }
     }

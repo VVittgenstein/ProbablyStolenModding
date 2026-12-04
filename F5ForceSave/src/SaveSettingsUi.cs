@@ -61,6 +61,9 @@ namespace F5ForceSave
         internal static void Attach(CustomUIWindow window)
         {
             if (window == null || window.id != "mod_config:" + F5ForceSaveMod.ModId) return;
+            KeyBindingUi.LocalizeNone(window, SaveKey.ConfigKey);
+            KeyBindingUi.LocalizeNone(window, LoadKey.ConfigKey);
+            KeyBindingUi.LocalizeNone(window, F5LoadKey.ConfigKey);
             var view = new SaveSettingsControls(window, ModConfig.Find(F5ForceSaveMod.ModId));
             active = new WeakReference<SaveSettingsControls>(view);
             view.limit.OnToggle(_ => view.Refresh());

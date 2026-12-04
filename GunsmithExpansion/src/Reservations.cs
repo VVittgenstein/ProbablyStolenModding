@@ -77,6 +77,7 @@ namespace GunsmithExpansion
         internal static void Register()
         {
             ReservationPickupLayout.Enable();
+            StoreClientListDict.storeClientDict[Appointments.LegacyId] = Appointments.NoVisit;
             foreach (string kind in Kinds)
             {
                 string k = kind;
@@ -330,14 +331,14 @@ namespace GunsmithExpansion
             Reservation due = null;
             foreach (Reservation r in list)
             {
-                if (r.Nights <= 0 && r.Kind == kind && !assigned.Contains(r.Id))
+                if (r.Nights == 0 && r.Kind == kind && !assigned.Contains(r.Id) && RepairOrders.Find(r.Gun) != null)
                 {
                     due = r;
                     break;
                 }
             }
             if (due == null)
-                return Nobody();
+                return null;
             return CreatePickup(due);
         }
 
@@ -396,7 +397,7 @@ namespace GunsmithExpansion
             recoverPickupsAfterLoad = true;
         }
 
-        private static HashSet<int> ActivePickups()
+        internal static HashSet<int> ActivePickups()
         {
             var ids = new HashSet<int>();
             PlayerStore store = PlayerStore.Instance;
@@ -439,6 +440,7 @@ namespace GunsmithExpansion
                 return 0;
             recoverPickupsAfterLoad = false;
             PlayerStore store = PlayerStore.Instance;
+            Appointments.AfterRestore(store);
             if (store.storeState != PlayerStore.StoreState.OPEN)
                 return 0;
             SyncAssignments();
@@ -461,7 +463,7 @@ namespace GunsmithExpansion
             int restored = 0;
             foreach (Reservation reservation in All())
             {
-                if (reservation.Nights > 0 || covered.Contains(reservation.Id) || Array.IndexOf(Kinds, reservation.Kind) < 0
+                if (reservation.Nights != 0 || covered.Contains(reservation.Id) || Array.IndexOf(Kinds, reservation.Kind) < 0
                     || RepairOrders.Find(reservation.Gun) == null)
                     continue;
                 int waiting;
@@ -638,46 +640,31 @@ namespace GunsmithExpansion
                 SettleFailure(reservation, "not delivered");
         }
 
-        // HandleFutureClientQueue decrements days before processing due appointments. Remove the two
-        // entries together before the factory call: AddClient(null) writes an error, and Nobody takes a queue slot.
-        // Only appointments due at this opening are consumed (final-strategy 367).
-        internal static void RemoveDueRepairReturnsWithoutCertificate(PlayerStore store)
-        {
-            if (store == null || store.futurStoreClientIdQueue == null || store.futurStoreClientDayQueue == null
-                || Certificates.DisplayedCertificateId() != null)
-                return;
-            List<string> ids = store.futurStoreClientIdQueue;
-            List<int> days = store.futurStoreClientDayQueue;
-            for (int i = Math.Min(ids.Count, days.Count) - 1; i >= 0; i--)
-            {
-                string id = ids[i];
-                if (id == null || !id.StartsWith(RepairReturnPrefix, StringComparison.Ordinal) || days[i] > 1)
-                    continue;
-                ids.RemoveAt(i);
-                days.RemoveAt(i);
-            }
-        }
-
         internal static StoreClient CreateRepairReturn(string kind)
         {
-            // Also guard callers that invoke this registered factory directly.
-            if (Certificates.DisplayedCertificateId() == null)
+            if (Certificates.DisplayedCertificateId() == null || Array.IndexOf(Kinds, kind) < 0)
                 return null;
-            return RepairOrders.CreateCustomer(kind, Certificates.PickTier(), true) ?? Nobody();
+            return RepairOrders.CreateCustomer(kind, Certificates.PickTier(), true);
         }
 
-        // Comes when the record it was queued for is gone: says nothing and leaves.
-        internal static StoreClient Nobody()
+        internal static List<Reservation> ReconcileRecords()
         {
-            var client = new StoreClient();
-            client.identifier = "gseNobody";
-            client.displayName = LocHelper.GetLocalizedClientName("name_scavenger");
-            client.spriteName = SpriteDict.GetRandomLowerLevelSpriteName();
-            client.clientFaction = "FACTION_LOWER_LEVEL";
-            client.clientIntent = StoreClient.ClientIntent.DIALOGUE;
-            client.mainDialogue.SetText(client.displayName, "...").SetEndAction(Leave);
-            client.CompleteClientCreation(false);
-            return client;
+            var list = All();
+            var invalid = list.FindAll(r => r.Nights < 0 || Array.IndexOf(Kinds, r.Kind) < 0 || RepairOrders.Find(r.Gun) == null);
+            if (invalid.Count == 0)
+                return list;
+            foreach (Reservation r in invalid) list.Remove(r);
+            Save(list);
+            var retainedIds = new HashSet<int>();
+            foreach (Reservation r in list) retainedIds.Add(r.Id);
+            foreach (Reservation r in invalid)
+            {
+                if (!retainedIds.Add(r.Id)) continue;
+                assigned.Remove(r.Id);
+                if (r.Deposit > 0) PlayerStore.Instance?.ModCash(-r.Deposit, true);
+                GunsmithMod.Log("closed invalid reservation " + r.Id + " for " + r.Gun);
+            }
+            return list;
         }
     }
 
@@ -892,7 +879,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(PlayerStore __instance)
         {
-            Reservations.RemoveDueRepairReturnsWithoutCertificate(__instance);
+            Appointments.CleanFuture(__instance, true);
         }
     }
 
@@ -903,6 +890,11 @@ namespace GunsmithExpansion
         private static void Prefix()
         {
             Reservations.OnGameLoading();
+        }
+
+        private static void Postfix()
+        {
+            Appointments.CleanFuture(PlayerStore.Instance, false);
         }
     }
 

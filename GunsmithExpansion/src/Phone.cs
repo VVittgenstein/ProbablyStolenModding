@@ -436,6 +436,8 @@ namespace GunsmithExpansion
         // T-013 his courier: the lines of 7-2 speak of the retired gunsmith as the old man (the dialogue draft names the speaker 送货员).
         internal static StoreClient CreateCourier()
         {
+            if (!Appointments.RetiredDeliveryDue())
+                return null;
             var c = new StoreClient();
             c.identifier = CourierId;
             c.displayName = Text.Pick("送货员", "Courier");

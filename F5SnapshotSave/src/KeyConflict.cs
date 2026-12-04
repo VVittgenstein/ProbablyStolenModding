@@ -27,6 +27,7 @@ namespace F5SnapshotSave
 
         private static bool With(ulong workshopId, UnityEngine.KeyCode defaultKey, UnityEngine.KeyCode key)
         {
+            if (key == UnityEngine.KeyCode.None) return false;
             try
             {
                 string id = RunningModId(workshopId);

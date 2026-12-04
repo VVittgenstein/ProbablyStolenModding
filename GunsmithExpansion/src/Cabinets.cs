@@ -460,6 +460,17 @@ namespace GunsmithExpansion
         }
     }
 
+    [HarmonyPatch(typeof(ContainerHelper), nameof(ContainerHelper.IsNestingAllowed))]
+    internal static class CabinetHypertechNestingPatch
+    {
+        private static void Postfix(GameItem addedItem, GameItem parentItem, ref bool __result)
+        {
+            if (!__result && parentItem?.identifier == "hypertech_bay"
+                && (addedItem?.identifier == Cabinets.SmallId || addedItem?.identifier == Cabinets.LargeId))
+                __result = true;
+        }
+    }
+
     [HarmonyPatch(typeof(ShowcaseHelper), nameof(ShowcaseHelper.GetTypeTotalValue))]
     internal static class CabinetTypeValuePatch
     {

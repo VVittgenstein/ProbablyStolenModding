@@ -703,6 +703,7 @@ namespace GunsmithExpansion
             { "Repair customer visit chance: {0}% a day", "銃器修理の客が来る確率：1日あたり{0}%" },
             { "Repair materials", "バラ売りの修理素材" },
             { "Repair supplies, printer chips and whole guns are all in stock. Pick what you need.", "修理用の消耗品も、プリンターチップも、銃本体も在庫がある。足りないものは自分で選んでくれ。" },
+            { "Reservation pickup", "予約品の受取" },
             { "Reservation: {0}", "予約伝票：{0}" },
             { "Restricted I", "制限付き I" },
             { "Restricted I Blank 3D Printer Chip", "空の3Dプリンターチップ（制限付き I）" },

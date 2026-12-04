@@ -50,7 +50,7 @@ namespace GunsmithExpansion
             { "gse_w036", new MountPoints(false, P(1, 6), P(38, 1), P(142, 10), P(46, 26), P(91, 16), "k3", 7, 109) },
             { "gse_w037", new MountPoints(true, P(4, 22), P(21, 4), P(58, 8), P(10, 42), P(39, 15), "k5", 16, 54) },
             { "gse_w038", new MountPoints(false, P(-1, 12), P(32, 8), P(128, 17), P(42, 29), P(77, 24), "k3", 15, 81) },
-            { "gse_w040", new MountPoints(false, P(23, 4), P(46, 3), P(175, 8), P(75, 26), P(128, 14), "k3", 43, 169) },
+            { "gse_w040", new MountPoints(false, P(23, 4), P(69, 2), P(175, 8), P(75, 26), P(128, 14), "k3", 55, 83) },
             { "gse_w041", new MountPoints(true, P(4, 13), P(20, 2), P(59, 6), P(12, 38), P(40, 16), "k5", 8, 59) },
             { "gse_w042", new MountPoints(false, null, P(66, 2), P(140, 9), P(48, 21), P(121, 14), "k3", 64, 108) },
             { "gse_w044", new MountPoints(false, P(55, 12), P(89, 5), P(190, 12), null, P(153, 27), "k3", 76, 163) },

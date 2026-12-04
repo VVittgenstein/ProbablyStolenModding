@@ -703,6 +703,7 @@ namespace GunsmithExpansion
             { "Repair customer visit chance: {0}% a day", "Chances de visite d'un client de réparation : {0} % par jour" },
             { "Repair materials", "Matériaux de réparation en vrac" },
             { "Repair supplies, printer chips and whole guns are all in stock. Pick what you need.", "Consommables de réparation, puces 3D et armes complètes : tout est en stock. Prenez ce qui vous manque." },
+            { "Reservation pickup", "Retrait de réservation" },
             { "Reservation: {0}", "Réservation : {0}" },
             { "Restricted I", "Interdiction I" },
             { "Restricted I Blank 3D Printer Chip", "Puce 3D vierge (Interdiction I)" },

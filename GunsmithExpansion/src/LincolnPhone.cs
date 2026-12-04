@@ -446,6 +446,8 @@ namespace GunsmithExpansion
         // The delivery: Yuri, or Ava on his day off; Ava first says who she is to a player who never met her (3-1).
         internal static StoreClient CreateCourier()
         {
+            if (!Appointments.LincolnDeliveryDue())
+                return null;
             bool ava = Lincoln.AvaOnDuty();
             var c = new StoreClient();
             c.identifier = CourierId;

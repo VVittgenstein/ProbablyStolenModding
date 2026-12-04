@@ -37,8 +37,7 @@ namespace F5ForceSave
             StoreStation station = StoreStation.Instance;
             StartOfDayUIManager ui = StartOfDayUIManager.Instance;
             if (store == null || station == null || ui == null || ui.contentGroupObject == null
-                || ui.contentGroupObject.transform.childCount != 0 || store.nightLogs == null
-                || store.nightLogs.Count != 0) return;
+                || ui.contentGroupObject.transform.childCount != 0 || store.nightLogs == null) return;
             string json = ModHelper.GetModData(DataOwner, DataKey, "");
             if (string.IsNullOrEmpty(json)) return;
             try

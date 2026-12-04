@@ -179,42 +179,24 @@ namespace F5ForceSave
             }
         }
 
-        // The last F5 save of a slot. file is null when that is the slot file, otherwise the name of its history file;
-        // false when the slot has no F5 save. SaveFiles.LoadHistory lists the entries whose files exist, newest first.
+        // Resolve F7 without LoadHistory's automatic removal of missing records. Keep an unreadable
+        // selection identifiable so that loading it cannot silently select a different save.
         internal static bool FindLastQuick(int slotId, out string file)
         {
             file = null;
-            SavePreviewData preview = SaveUIManager.GetPreview(slotId);
-            HashSet<long> legacy = null;
-            if (preview != null)
-            {
-                if (QuickMark.Has(preview.lastSaveDateTime))
-                    return true;
-                legacy = LoadLegacy();
-                if (legacy.Contains(Seconds(preview.lastSaveDateTime)))
-                    return true;
-            }
-            List<SaveHistoryEntry> history = SaveFiles.LoadHistory(slotId);
-            if (history == null)
-                return false;
-            foreach (SaveHistoryEntry entry in history)
-            {
-                if (entry == null)
-                    continue;
-                if (QuickMark.Has(entry.saveDateTime))
-                {
-                    file = entry.file;
-                    return true;
-                }
-                if (legacy == null)
-                    legacy = LoadLegacy();
-                if (legacy.Contains(Seconds(entry.saveDateTime)))
-                {
-                    file = entry.file;
-                    return true;
-                }
-            }
-            return false;
+            var preview = LoadIntegrity.ReadIndex<SavePreviewData>("preview_" + slotId, null);
+            if (preview != null && QuickMark.Has(preview.lastSaveDateTime)) return true;
+            var legacy = ParseLegacy(LoadIntegrity.ReadIndex(LegacyKey, ""));
+            if (preview != null && legacy.Contains(Seconds(preview.lastSaveDateTime))) return true;
+            var history = LoadIntegrity.ReadIndex<List<SaveHistoryEntry>>("history_" + slotId, null);
+            SaveHistoryEntry newest = null;
+            if (history != null)
+                foreach (var entry in history)
+                    if (entry != null && IsQuick(entry.saveDateTime, legacy) && (newest == null || entry.saveDateTime > newest.saveDateTime)) newest = entry;
+            if (newest == null) return false;
+            if (!LoadIntegrity.HistoryName(slotId, newest.file)) throw new System.IO.InvalidDataException("invalid F5 history record for slot " + slotId);
+            file = newest.file;
+            return true;
         }
 
         internal static bool IsQuick(DateTime saved)
@@ -299,8 +281,13 @@ namespace F5ForceSave
 
         internal static HashSet<long> LoadLegacy()
         {
+            return ParseLegacy(SaveFiles.IndexLoad<string>(LegacyKey, ""));
+        }
+
+        private static HashSet<long> ParseLegacy(string text)
+        {
             var marks = new HashSet<long>();
-            string text = SaveFiles.IndexLoad<string>(LegacyKey, "") ?? "";
+            if (string.IsNullOrEmpty(text)) return marks;
             foreach (string part in text.Split(','))
             {
                 long value;

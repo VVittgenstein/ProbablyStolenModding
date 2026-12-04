@@ -236,7 +236,7 @@ namespace GunsmithExpansion
             return c;
         }
 
-        private static string ContactName(Kind k)
+        internal static string ContactName(Kind k)
         {
             return k.Key == "Sec" ? Text.Pick("治安部采购员", "Security procurement officer") : Text.Pick("革命军联络人", "Revolution contact");
         }
@@ -270,10 +270,10 @@ namespace GunsmithExpansion
         {
             Kind k = Find(key);
             if (k == null || Load() != null || !Eligible(k))
-                return Reservations.Nobody();
+                return null;
             Contract c = Terms(k, PickOption(k));
             var client = new StoreClient();
-            client.identifier = "gseContractOffer";
+            client.identifier = OfferPrefix + key;
             client.displayName = ContactName(k);
             client.spriteName = k.Key == "Sec" ? SpriteDict.GetRandomSecSpriteName() : SpriteDict.GetRandomRevSpriteName();
             client.clientFaction = k.Faction;
@@ -321,14 +321,15 @@ namespace GunsmithExpansion
             int b = -1;
             if (c != null && c.Kind == key)
             {
+                int[] remaining = Appointments.OutstandingCouriers(PlayerStore.Instance, c);
                 for (int i = 0; i < 2 && b < 0; i++)
                 {
-                    if (c.Nights[i] == 0 && c.Done[i] < c.Size[i])
+                    if (c.Nights[i] == 0 && remaining[i] > 0)
                         b = i;
                 }
             }
             if (b < 0 || k == null)
-                return Reservations.Nobody();
+                return null;
             var order = new GunOrderData();
             // the game's orders go up to tier three; the special tier orders as tier three
             order.tier = c.Tier == "一档" ? 1 : c.Tier == "二档" ? 2 : 3;
@@ -344,6 +345,7 @@ namespace GunsmithExpansion
             couriers.Remove(order);
             couriers.Add(order, new Courier { Batch = b });
             StoreClient client = StoreClientListGun.CreateMercGunBuyer(order);
+            client.identifier = CourierPrefix + key;
             client.displayName = ContactName(k);
             client.spriteName = k.Key == "Sec" ? SpriteDict.GetRandomSecSpriteName() : SpriteDict.GetRandomRevSpriteName();
             client.clientFaction = k.Faction;

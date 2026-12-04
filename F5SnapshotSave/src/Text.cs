@@ -141,6 +141,61 @@ namespace F5SnapshotSave
         }
 
         // T-031: the save before sleeping (SaveSettings.SleepKey, SleepSave).
+        internal static string ExitSettingLabel()
+        {
+            return T("退出时自动存档",
+                "Save on exit",
+                "Сохранять при выходе");
+        }
+
+        internal static string ExitSettingTooltip()
+        {
+            if (F5LoadKey.Current == UnityEngine.KeyCode.None)
+                return T("勾选后，在店内返回主菜单或退出游戏时先存一份 F5 存档：读档界面标“| F5”，计入 F5 存档的保留份数。",
+                    "When on, returning to the main menu or quitting while in the shop first makes an F5 save: it is marked \"| F5\" on the Load Game screen, and it counts toward the F5 saves kept.",
+                    "Если включено, при выходе в главное меню или из игры в магазине сначала делается сохранение F5: на экране загрузки оно помечено «| F5» и учитывается в числе хранимых сохранений F5.");
+            string key = F5LoadKey.Name();
+            return T("勾选后，在店内返回主菜单或退出游戏时先存一份 F5 存档：读档界面标“| F5”，按 " + key + " 可以读取，计入 F5 存档的保留份数。",
+                "When on, returning to the main menu or quitting while in the shop first makes an F5 save: it is marked \"| F5\" on the Load Game screen, " + key + " loads it, and it counts toward the F5 saves kept.",
+                "Если включено, при выходе в главное меню или из игры в магазине сначала делается сохранение F5: на экране загрузки оно помечено «| F5», " + key + " загружает его, и оно учитывается в числе хранимых сохранений F5.");
+        }
+
+        internal static string LoadWarningTitle()
+        {
+            return T("读档异常",
+                "Incomplete load",
+                "Загрузка не завершена");
+        }
+
+        internal static string LoadWarning()
+        {
+            return T("本次读档未能完整完成（可能由存档异常或其他 Mod 报错中断）。\n为避免损坏原存档，已暂停本次会话的存档与删档操作。\n请返回主菜单重新读档，或重启游戏。",
+                "This load did not complete properly (a save issue or another mod error may have interrupted it).\nSaving and save deletion are blocked to protect your original save.\nReturn to the main menu and load again, or restart the game.",
+                "Загрузка сохранения завершилась не полностью (возможна ошибка файла или другого мода).\nСохранение и удаление заблокированы для защиты исходных файлов.\nВернитесь в главное меню и загрузите сохранение снова или перезапустите игру.");
+        }
+
+        internal static string PreloadWarningTitle()
+        {
+            return T("无法读取所选存档",
+                "Cannot load selected save",
+                "Не удалось загрузить сохранение");
+        }
+
+        internal static string PreloadWarning()
+        {
+            return T("所选存档文件缺失或已损坏，本次读档已取消。\n当前游戏状态与其余存档未被改动。",
+                "The selected save file is missing or damaged, so loading was cancelled.\nYour current state and other save files were not changed.",
+                "Выбранный файл сохранения отсутствует или повреждён, загрузка отменена.\nТекущее состояние игры и остальные сохранения не изменены.");
+        }
+
+        internal static string NoKey() { return T("无", "None", "Нет"); }
+        internal static string ClearKeyHint()
+        {
+            return T("按 Backspace 或 Delete 可清除。",
+                "Press Backspace or Delete to clear.",
+                "Backspace или Delete очищает клавишу.");
+        }
+
         internal static string SleepSettingLabel()
         {
             return T("睡前自动存档", "Save before sleeping", "Сохранять перед сном");
@@ -148,6 +203,10 @@ namespace F5SnapshotSave
 
         internal static string SleepSettingTooltip()
         {
+            if (F5LoadKey.Current == UnityEngine.KeyCode.None)
+                return T("勾选后，每晚点“" + EndDayName() + "”时先存一份 F5 存档：读档界面标“| F5”，计入 F5 存档的保留份数。",
+                    "When on, clicking \"" + EndDayName() + "\" each night first makes an F5 save: it is marked \"| F5\" on the Load Game screen, and it counts toward the F5 saves kept.",
+                    "Если включено, каждый вечер при нажатии «" + EndDayName() + "» сначала делается сохранение F5: на экране загрузки оно помечено «| F5» и учитывается в числе хранимых сохранений F5.");
             string key = F5LoadKey.Name();
             return T("勾选后，每晚点“" + EndDayName() + "”时先存一份 F5 存档：读档界面标“| F5”，按 " + key + " 可以读取，计入 F5 存档的保留份数。",
                 "When on, clicking \"" + EndDayName() + "\" each night first makes an F5 save: it is marked \"| F5\" on the Load Game screen, " + key + " loads it, and it counts toward the F5 saves kept.",
@@ -159,6 +218,10 @@ namespace F5SnapshotSave
         internal static string SleepSaved(int day, PlayerStore.StoreState state, DateTime time, string extra)
         {
             string phase = Phase(state);
+            if (F5LoadKey.Current == UnityEngine.KeyCode.None)
+                return T("睡前已存档：第" + day + "天" + phase + " " + Clock(time) + extra + "。",
+                    "Saved before sleeping: day " + day + ", " + phase + ", " + Clock(time) + extra + ".",
+                    "Сохранено перед сном: день " + day + ", " + phase + ", " + Clock(time) + extra + ".");
             string key = F5LoadKey.Name();
             return T("睡前已存档：第" + day + "天" + phase + " " + Clock(time) + extra + "，按 " + key + " 读取。",
                 "Saved before sleeping: day " + day + ", " + phase + ", " + Clock(time) + extra + ". " + key + " loads it.",
@@ -272,6 +335,10 @@ namespace F5SnapshotSave
 
         internal static string Busy()
         {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("顾客还在走动或说话。等一句话说完、出现选项或对话结束后再存档。",
+                    "The customer is still walking or talking. Save when a line has finished, choices are shown, or the conversation is over.",
+                    "Клиент ещё идёт или говорит. Сохранитесь, когда реплика закончится, появятся варианты ответа или разговор завершится.");
             string key = SaveKey.Name();
             return T("顾客还在走动或说话。等一句话说完、出现选项或对话结束后再按 " + key + "。",
                 "The customer is still walking or talking. Press " + key + " when a line has finished, choices are shown, or the conversation is over.",
@@ -286,6 +353,10 @@ namespace F5SnapshotSave
 
         internal static string Inspecting()
         {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("检查物品时不能存档，关掉检查界面后再存档。",
+                    "Can't save while inspecting an item. Close the inspection before saving.",
+                    "Нельзя сохраниться во время осмотра предмета. Закройте осмотр перед сохранением.");
             string key = SaveKey.Name();
             return T("检查物品时不能存档，关掉检查界面后再按 " + key + "。", "Can't save while inspecting an item. Close the inspection, then press " + key + ".",
                 "Нельзя сохраниться во время осмотра предмета. Закройте осмотр и нажмите " + key + ".");
@@ -298,6 +369,10 @@ namespace F5SnapshotSave
 
         internal static string CounterNotStorable(SavePreviewData last)
         {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("柜台上这位顾客现在存不进存档（详见 Player.log），等顾客离开后再存档。",
+                    "The customer at the counter can't be stored right now (see Player.log). Save after they leave.",
+                    "Клиента у прилавка сейчас нельзя сохранить (подробности в Player.log). Сохранитесь после того, как он уйдёт.") + ReturnPoint(last);
             string key = SaveKey.Name();
             return T("柜台上这位顾客现在存不进存档（详见 Player.log），等顾客离开后再按 " + key + "。",
                 "The customer at the counter can't be stored right now (see Player.log). Press " + key + " after they leave.",
@@ -324,6 +399,10 @@ namespace F5SnapshotSave
         // sold and join the line when the shop next opens) carries something an F5 save can't store.
         internal static string FeedbackNotStorable(SavePreviewData last)
         {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("今天卖出化学品后要回来的一位顾客现在存不进存档（详见 Player.log），明天开门后再存档。",
+                    "A customer who will come back after today's chemical sales can't be stored right now (see Player.log). Save after the shop opens tomorrow.",
+                    "Покупателя, который вернётся после сегодняшней продажи химикатов, сейчас нельзя сохранить (подробности в Player.log). Сохранитесь завтра после открытия.") + ReturnPoint(last);
             string key = SaveKey.Name();
             return T("今天卖出化学品后要回来的一位顾客现在存不进存档（详见 Player.log），明天开门后再按 " + key + "。",
                 "A customer who will come back after today's chemical sales can't be stored right now (see Player.log). Press " + key + " after the shop opens tomorrow.",
@@ -358,6 +437,10 @@ namespace F5SnapshotSave
 
         internal static string TemporaryNotEmpty()
         {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("有物品在不会存档的临时位置，先移回店里再存档。",
+                    "Items in a temporary area are not saved. Move them back before saving.",
+                    "Предметы во временной области не сохраняются. Верните их в магазин перед сохранением.");
             string key = SaveKey.Name();
             return T("有物品在不会存档的临时位置，先移回店里再按 " + key + "。",
                 "Items in a temporary area are not saved. Move them back, then press " + key + ".",
@@ -366,6 +449,10 @@ namespace F5SnapshotSave
 
         internal static string Dragging()
         {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("松开拖动的物品后再存档。",
+                    "Release the dragged item before saving.",
+                    "Отпустите перетаскиваемый предмет перед сохранением.");
             string key = SaveKey.Name();
             return T("松开拖动的物品后再按 " + key + "。", "Release the dragged item, then press " + key + ".", "Отпустите перетаскиваемый предмет и нажмите " + key + ".");
         }
@@ -402,6 +489,10 @@ namespace F5SnapshotSave
 
         internal static string TookOver()
         {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("F5 存档加强版已接管存档，当前未绑定存档快捷键（可在游戏选项“按键绑定”中设置）。F5 存档（F5ForceSave）可以在 Mod 面板中停用。",
+                    "F5 Quick Save Plus now handles saving; no save key is currently bound (set one under Key Binds in the game options). F5 Quick Save (F5ForceSave) can be disabled in the Mods panel.",
+                    "Сохранением управляет F5 Quick Save Plus; клавиша сохранения сейчас не назначена (её можно задать в «Назначении клавиш» в настройках игры). Мод F5 Quick Save (F5ForceSave) можно отключить в панели модов.");
             string key = SaveKey.Name();
             return T("F5 存档加强版已接管存档，存档键为 " + key + "（在游戏选项“按键绑定”中修改）。F5 存档（F5ForceSave）可以在 Mod 面板中停用。",
                 "F5 Quick Save Plus now handles saving; the save key is " + key + " (change it under Key Binds in the game options). F5 Quick Save (F5ForceSave) can be disabled in the Mods panel.",
@@ -422,7 +513,9 @@ namespace F5SnapshotSave
 
         internal static string KeySettingTooltip()
         {
-            return T("也可以在游戏选项的“按键绑定”中修改。", "Can also be changed under Key Binds in the game options.", "Можно изменить и в настройках игры, в разделе «Назначение клавиш».");
+            return T("选“无”可停用此快捷键；也可以在游戏选项的“按键绑定”中修改或清除。",
+                "Select \"None\" to disable this shortcut. Can also be changed or cleared under Key Binds in the game options.",
+                "Выберите «Нет», чтобы отключить клавишу. Также можно изменить или очистить в «Назначении клавиш» в настройках игры.");
         }
 
         internal static string LoadKeyOptionLabel()

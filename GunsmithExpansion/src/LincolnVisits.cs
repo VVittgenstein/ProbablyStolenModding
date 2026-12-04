@@ -18,6 +18,8 @@ namespace GunsmithExpansion
 
         private static StoreClient CreateIntro()
         {
+            if (Lincoln.Introduced())
+                return null;
             var c = new StoreClient();
             c.identifier = IntroId;
             c.displayName = Lincoln.DealerName();

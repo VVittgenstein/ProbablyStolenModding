@@ -703,6 +703,7 @@ namespace GunsmithExpansion
             { "Repair customer visit chance: {0}% a day", "Шанс визита клиента на ремонт: {0}% в день" },
             { "Repair materials", "Материалы для ремонта поштучно" },
             { "Repair supplies, printer chips and whole guns are all in stock. Pick what you need.", "Расходники для ремонта, чипы для принтера и оружие: всё в наличии. Чего не хватает, выбирай сам." },
+            { "Reservation pickup", "Выдача предзаказа" },
             { "Reservation: {0}", "Предзаказ: {0}" },
             { "Restricted I", "С ограниченным доступом I" },
             { "Restricted I Blank 3D Printer Chip", "Пустой чип для 3D-принтера (ограниченный доступ I)" },

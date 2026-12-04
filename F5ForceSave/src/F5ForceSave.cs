@@ -4,7 +4,7 @@ using System.Globalization;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5ForceSave")]
-[assembly: System.Reflection.AssemblyVersion("1.8.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.9.0.0")]
 
 namespace F5ForceSave
 {
@@ -55,6 +55,9 @@ namespace F5ForceSave
 
         public void OnEnable()
         {
+            LoadIntegrity.Enable();
+            UnityEngine.Application.wantsToQuit -= ExitSave.BeforeQuit;
+            UnityEngine.Application.wantsToQuit += ExitSave.BeforeQuit;
             ModHook.OnGameLoadedLate -= SaveExtras.OnGameLoaded;
             ModHook.OnGameLoadedLate += SaveExtras.OnGameLoaded;
             ModHook.OnGameLoadedLate -= QuickLoad.OnGameLoaded;
@@ -68,6 +71,8 @@ namespace F5ForceSave
 
         public void OnDisable()
         {
+            UnityEngine.Application.wantsToQuit -= ExitSave.BeforeQuit;
+            LoadIntegrity.Disable();
             ModHook.OnGameLoadedLate -= SaveExtras.OnGameLoaded;
             ModHook.OnGameLoadedLate -= QuickLoad.OnGameLoaded;
             if (host == null)
@@ -140,8 +145,11 @@ namespace F5ForceSave
             }
         }
 
+        private void OnApplicationQuit() { ExitSave.TrySave("application quit"); }
+
         private void Update()
         {
+            LoadIntegrity.Update();
             // SuppressHotkeys is true while the game options wait for a key to bind and in the frame that ends the
             // wait, so pressing either key there binds it without saving or loading.
             if (KeyBindHelper.SuppressHotkeys || UnityEngine.Time.unscaledTime < nextAllowedTime || QuickLoad.Pending)
@@ -225,7 +233,7 @@ namespace F5ForceSave
             return true;
         }
 
-        // The keys taken from the game's key capture (KeyBindHelper.CaptureKeys): every keyboard key (above None and below
+        // None disables the shortcut. Other choices are taken from the game's key capture (KeyBindHelper.CaptureKeys): every keyboard key (above None and below
         // Mouse0) except Escape, which cancels the capture, and the mouse's side buttons Mouse3 to Mouse6, which the capture
         // also returns since the game 1.0.0.12 and which the game's rows show as "Mouse 4" to "Mouse 7". The left button is
         // reserved by the game and its own rows use the right button and the wheel button; those three are not taken.
@@ -233,7 +241,7 @@ namespace F5ForceSave
         {
             if (key >= UnityEngine.KeyCode.Mouse3 && key <= UnityEngine.KeyCode.Mouse6)
                 return true;
-            return key > UnityEngine.KeyCode.None && key < UnityEngine.KeyCode.Mouse0 && key != UnityEngine.KeyCode.Escape;
+            return key >= UnityEngine.KeyCode.None && key < UnityEngine.KeyCode.Mouse0 && key != UnityEngine.KeyCode.Escape;
         }
 
         // In KeyCode order. Names that share a value (RightMeta, RightCommand and RightApple, for example) appear
@@ -278,7 +286,7 @@ namespace F5ForceSave
         internal static void AddOption()
         {
             GameOptionRegistry.EnsureVanilla();
-            ModHelper.AddGameOptionKeyBind(F5ForceSaveMod.ModId, GameOptionRegistry.SECTION_KEYBIND, OptionId, Text.KeyOptionLabel, () => Current, Set);
+            ModHelper.AddGameOptionKeyBind(F5ForceSaveMod.ModId, GameOptionRegistry.SECTION_KEYBIND, OptionId, Text.KeyOptionLabel, () => Current, Set, Text.ClearKeyHint);
             Modifier.AddOption();
         }
 
@@ -303,7 +311,8 @@ namespace F5ForceSave
 
         internal static void TrySave()
         {
-            PlayerStore store = PlayerStore.Instance;
+            if (LoadIntegrity.BlockWrites || InProgress || !QuickHistory.Handles()) return;
+            PlayerStore store = PlayerStore.HasInstance ? PlayerStore.Instance : null;
             StoreUIManager ui = StoreUIManager.Instance;
             StoreStation station = StoreStation.Instance;
             EmporiumEntry entry = EmporiumEntry.Instance;
@@ -324,6 +333,7 @@ namespace F5ForceSave
         internal static string SaveBeforeSleep(out bool saved)
         {
             saved = false;
+            if (LoadIntegrity.BlockWrites || InProgress) return null;
             PlayerStore store = PlayerStore.HasInstance ? PlayerStore.Instance : null;
             StoreStation station = StoreStation.Instance;
             EmporiumEntry entry = EmporiumEntry.Instance;
@@ -332,10 +342,17 @@ namespace F5ForceSave
             return Save(store, station, entry, true, out saved);
         }
 
-        private static string Save(PlayerStore store, StoreStation station, EmporiumEntry entry, bool beforeSleep, out bool saved)
+        internal static string SaveOnExit(out bool saved)
         {
             saved = false;
-            string refusal = Refusal(store, entry, !beforeSleep);
+            if (LoadIntegrity.BlockWrites || InProgress) return Text.LoadWarningTitle();
+            return Save(PlayerStore.Instance, StoreStation.Instance, EmporiumEntry.Instance, false, out saved, true);
+        }
+
+        private static string Save(PlayerStore store, StoreStation station, EmporiumEntry entry, bool beforeSleep, out bool saved, bool onExit = false)
+        {
+            saved = false;
+            string refusal = Refusal(store, entry, !beforeSleep && !onExit);
             if (refusal != null)
                 return beforeSleep ? Text.SleepNotSaved(refusal) : refusal;
 
@@ -348,6 +365,7 @@ namespace F5ForceSave
             }
             catch (Exception e)
             {
+                SlotWritten = false;
                 UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "SaveGame threw: " + e);
             }
             finally
@@ -442,7 +460,6 @@ namespace F5ForceSave
         private static readonly string[] Keys = { DayKey, StateKey, FrontCounterKey, QueueKey, ReportFiledKey, WantedVisitedKey, WantedNameKey, WantedIdKey, CallNextKey };
 
         // Set after loading an F5 save, read by the patches below.
-        internal static bool SkipMorningReport;
         internal static bool PendingOpenShutter;
         internal static bool PendingShowFrontArea;
         internal static List<CustomerQueue.Entry> PendingQueue;
@@ -471,7 +488,6 @@ namespace F5ForceSave
         // ModHook.OnGameLoadedLate: PlayerStore and the store inventories have just been read from the slot file.
         internal static void OnGameLoaded()
         {
-            SkipMorningReport = false;
             PendingOpenShutter = false;
             PendingShowFrontArea = false;
             PendingQueue = null;
@@ -511,7 +527,6 @@ namespace F5ForceSave
                     PendingOpenShutter = true;
                     PendingShowFrontArea = true;
                 }
-                SkipMorningReport = store.storeState != PlayerStore.StoreState.MORNING;
 
                 // Saves made before 1.2.0 have no queue entry; their waiting customers were not stored.
                 string queue = ModHelper.HasModData(F5ForceSaveMod.ModId, QueueKey) ? Get(QueueKey) : null;
@@ -521,7 +536,7 @@ namespace F5ForceSave
                 if (queue == null && store.storeState == PlayerStore.StoreState.OPEN)
                     UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "this F5 save was made while open by a version before 1.2.0; the customers waiting at that time were not stored");
 
-                MarkLoadedSave(store);
+                LoadIntegrity.MarkWhenComplete();
                 UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "restored an F5 save of day " + day + " in state " + store.storeState
                     + "; front counter items: " + (string.IsNullOrEmpty(frontCounter) ? "none" : entry.frontInvinvElement.childItems.Count.ToString(CultureInfo.InvariantCulture))
                     + "; waiting customers: " + (waiting != null ? waiting.Count.ToString(CultureInfo.InvariantCulture) : "not stored"));
@@ -529,24 +544,7 @@ namespace F5ForceSave
             }
             catch (Exception e)
             {
-                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "restoring the F5 save data failed: " + e);
-            }
-        }
-
-        // 1.8.0: the loaded save holds F5 data; its record in the save index gets the mark if it has none (QuickMark).
-        private static void MarkLoadedSave(PlayerStore store)
-        {
-            try
-            {
-                NewGameData data = NewGameData.Instance;
-                int slot = data != null ? data.saveSlot : store.saveSlotId;
-                string file = data != null ? data.saveFile : null;
-                if (QuickMark.EnsureMarked(slot, file))
-                    UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "marked the loaded F5 save as an F5 save in the save index: slot " + slot + ", " + (string.IsNullOrEmpty(file) ? "the slot file" : file));
-            }
-            catch (Exception e)
-            {
-                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "marking the loaded F5 save in the save index failed: " + e);
+                LoadIntegrity.Fail("restoring the F5 save data: " + e);
             }
         }
 
@@ -658,9 +656,9 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(PlayerStore), "WriteSlotFile")]
     internal static class WriteSlotFilePatch
     {
-        private static void Postfix()
+        private static void Postfix(bool __runOriginal)
         {
-            if (QuickSave.InProgress)
+            if (__runOriginal && QuickSave.InProgress)
                 QuickSave.SlotWritten = true;
         }
     }
@@ -676,14 +674,18 @@ namespace F5ForceSave
     {
         internal static bool Loading;
 
-        private static void Prefix()
+        [HarmonyPriority(Priority.First)]
+        private static bool Prefix()
         {
-            Loading = true;
+            Loading = LoadIntegrity.BeginLoad();
+            return Loading;
         }
 
-        private static Exception Finalizer(Exception __exception)
+        [HarmonyPriority(Priority.Last)]
+        private static Exception Finalizer(PlayerStore __instance, bool __runOriginal, Exception __exception)
         {
             Loading = false;
+            LoadIntegrity.EndLoad(__instance, __runOriginal, __exception);
             return __exception;
         }
     }
@@ -703,14 +705,7 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(StartOfDayUIManager), nameof(StartOfDayUIManager.ShowMorningReport))]
     internal static class ShowMorningReportPatch
     {
-        private static bool Prefix()
-        {
-            if (!SaveExtras.SkipMorningReport)
-                return true;
-            SaveExtras.SkipMorningReport = false;
-            UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "skipped the morning report for an F5 save made during the day");
-            return false;
-        }
+        private static bool Prefix() { return !LoadIntegrity.SuppressReport; }
     }
 
     // EmporiumEntry.Start loads the save (PlayerStore.LoadGame, which raises ModHook.OnGameLoadedLate) and calls
@@ -722,10 +717,14 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(EmporiumEntry), "Start")]
     internal static class EmporiumStartPatch
     {
-        private static Exception Finalizer(Exception __exception)
+        [HarmonyPriority(Priority.First)]
+        private static bool Prefix() { return LoadIntegrity.BeginStart(); }
+
+        [HarmonyPriority(Priority.Last)]
+        private static Exception Finalizer(EmporiumEntry __instance, bool __runOriginal, Exception __exception)
         {
-            SaveExtras.SkipMorningReport = false;
-            if (__exception == null) MorningReport.RestoreDisplay();
+            LoadIntegrity.EndStart(__instance, __runOriginal, __exception);
+            if (__runOriginal && __exception == null && !LoadIntegrity.BlockWrites) MorningReport.RestoreDisplay();
             return __exception;
         }
     }
@@ -744,6 +743,17 @@ namespace F5ForceSave
     {
         private static void Postfix(StoreShutterButton __instance, bool ___isClosed, float ___duration)
         {
+            if (LoadIntegrity.BlockWrites && !LoadIntegrity.Restoring) return;
+            try
+            {
+                Apply(__instance, ___isClosed, ___duration);
+                LoadIntegrity.ContentsFinished();
+            }
+            catch (Exception e) { LoadIntegrity.Fail("restoring the shop contents: " + e); }
+        }
+
+        private static void Apply(StoreShutterButton __instance, bool ___isClosed, float ___duration)
+        {
             if (!SaveExtras.PendingOpenShutter && !SaveExtras.PendingShowFrontArea && SaveExtras.PendingQueue == null)
                 return;
             List<CustomerQueue.Entry> queue = SaveExtras.PendingQueue;
@@ -759,7 +769,7 @@ namespace F5ForceSave
             }
             catch (Exception e)
             {
-                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "restoring the open shop view failed: " + e);
+                LoadIntegrity.Fail("restoring the open shop view failed: " + e);
             }
             finally
             {
@@ -1053,6 +1063,10 @@ namespace F5ForceSave
             foreach (int position in positions)
                 numbers.Add(position.ToString(CultureInfo.InvariantCulture));
             bool one = positions.Count == 1;
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("排队的顾客中第 " + string.Join("、", numbers.ToArray()) + " 位无法存进存档，等" + (one ? "这位顾客" : "这几位顾客") + "来过以后再存档。",
+                    (one ? "Waiting customer no. " : "Waiting customers no. ") + string.Join(", ", numbers.ToArray()) + " can't be stored in the save. Save after they have visited.",
+                    "Нельзя сохранить " + (one ? "клиента в очереди под номером " : "клиентов в очереди под номерами ") + string.Join(", ", numbers.ToArray()) + ". Сохранитесь после " + (one ? "его визита." : "их визитов.")) + ReturnPoint(last);
             string key = SaveKey.Name();
             return T("排队的顾客中第 " + string.Join("、", numbers.ToArray()) + " 位无法存进存档，等" + (one ? "这位顾客" : "这几位顾客") + "来过以后再按 " + key + "。",
                 (one ? "Waiting customer no. " : "Waiting customers no. ") + string.Join(", ", numbers.ToArray()) + " can't be stored in the save. Press " + key + " after "
@@ -1064,6 +1078,10 @@ namespace F5ForceSave
 
         internal static string CustomerPresent(SavePreviewData last)
         {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("顾客在柜台时不能存档，等顾客离开后再存档。",
+                    "Can't save while a customer is at the counter. Save after they leave.",
+                    "Нельзя сохраниться, пока у прилавка клиент. Сохранитесь после того, как он уйдёт.") + ReturnPoint(last);
             string key = SaveKey.Name();
             return T("顾客在柜台时不能存档，等顾客离开后再按 " + key + "。",
                 "Can't save while a customer is at the counter. Press " + key + " after they leave.",
@@ -1072,6 +1090,10 @@ namespace F5ForceSave
 
         internal static string TemporaryNotEmpty()
         {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("有物品在不会存档的临时位置，先移回店里再存档。",
+                    "Items in a temporary area are not saved. Move them back before saving.",
+                    "Предметы во временной области не сохраняются. Верните их в магазин перед сохранением.");
             string key = SaveKey.Name();
             return T("有物品在不会存档的临时位置，先移回店里再按 " + key + "。",
                 "Items in a temporary area are not saved. Move them back, then press " + key + ".",
@@ -1080,6 +1102,10 @@ namespace F5ForceSave
 
         internal static string Dragging()
         {
+            if (SaveKey.Current == UnityEngine.KeyCode.None)
+                return T("松开拖动的物品后再存档。",
+                    "Release the dragged item before saving.",
+                    "Отпустите перетаскиваемый предмет перед сохранением.");
             string key = SaveKey.Name();
             return T("松开拖动的物品后再按 " + key + "。", "Release the dragged item, then press " + key + ".", "Отпустите перетаскиваемый предмет и нажмите " + key + ".");
         }
@@ -1098,7 +1124,9 @@ namespace F5ForceSave
 
         internal static string KeySettingTooltip()
         {
-            return T("也可以在游戏选项的“按键绑定”中修改。", "Can also be changed under Key Binds in the game options.", "Можно изменить и в настройках игры, в разделе «Назначение клавиш».");
+            return T("选“无”可停用此快捷键；也可以在游戏选项的“按键绑定”中修改或清除。",
+                "Select \"None\" to disable this shortcut. Can also be changed or cleared under Key Binds in the game options.",
+                "Выберите «Нет», чтобы отключить клавишу. Также можно изменить или очистить в «Назначении клавиш» в настройках игры.");
         }
 
         internal static string LoadKeyOptionLabel()
@@ -1285,6 +1313,61 @@ namespace F5ForceSave
         }
 
         // T-031: the save before sleeping (SaveSettings.SleepKey, SleepSave).
+        internal static string ExitSettingLabel()
+        {
+            return T("退出时自动存档",
+                "Save on exit",
+                "Сохранять при выходе");
+        }
+
+        internal static string ExitSettingTooltip()
+        {
+            if (F5LoadKey.Current == UnityEngine.KeyCode.None)
+                return T("勾选后，在店内返回主菜单或退出游戏时先存一份 F5 存档：读档界面标“| F5”，计入 F5 存档的保留份数。",
+                    "When on, returning to the main menu or quitting while in the shop first makes an F5 save: it is marked \"| F5\" on the Load Game screen, and it counts toward the F5 saves kept.",
+                    "Если включено, при выходе в главное меню или из игры в магазине сначала делается сохранение F5: на экране загрузки оно помечено «| F5» и учитывается в числе хранимых сохранений F5.") + PlusNote();
+            string key = F5LoadKey.Name();
+            return T("勾选后，在店内返回主菜单或退出游戏时先存一份 F5 存档：读档界面标“| F5”，按 " + key + " 可以读取，计入 F5 存档的保留份数。",
+                "When on, returning to the main menu or quitting while in the shop first makes an F5 save: it is marked \"| F5\" on the Load Game screen, " + key + " loads it, and it counts toward the F5 saves kept.",
+                "Если включено, при выходе в главное меню или из игры в магазине сначала делается сохранение F5: на экране загрузки оно помечено «| F5», " + key + " загружает его, и оно учитывается в числе хранимых сохранений F5.") + PlusNote();
+        }
+
+        internal static string LoadWarningTitle()
+        {
+            return T("读档异常",
+                "Incomplete load",
+                "Загрузка не завершена");
+        }
+
+        internal static string LoadWarning()
+        {
+            return T("本次读档未能完整完成（可能由存档异常或其他 Mod 报错中断）。\n为避免损坏原存档，已暂停本次会话的存档与删档操作。\n请返回主菜单重新读档，或重启游戏。",
+                "This load did not complete properly (a save issue or another mod error may have interrupted it).\nSaving and save deletion are blocked to protect your original save.\nReturn to the main menu and load again, or restart the game.",
+                "Загрузка сохранения завершилась не полностью (возможна ошибка файла или другого мода).\nСохранение и удаление заблокированы для защиты исходных файлов.\nВернитесь в главное меню и загрузите сохранение снова или перезапустите игру.");
+        }
+
+        internal static string PreloadWarningTitle()
+        {
+            return T("无法读取所选存档",
+                "Cannot load selected save",
+                "Не удалось загрузить сохранение");
+        }
+
+        internal static string PreloadWarning()
+        {
+            return T("所选存档文件缺失或已损坏，本次读档已取消。\n当前游戏状态与其余存档未被改动。",
+                "The selected save file is missing or damaged, so loading was cancelled.\nYour current state and other save files were not changed.",
+                "Выбранный файл сохранения отсутствует или повреждён, загрузка отменена.\nТекущее состояние игры и остальные сохранения не изменены.");
+        }
+
+        internal static string NoKey() { return T("无", "None", "Нет"); }
+        internal static string ClearKeyHint()
+        {
+            return T("按 Backspace 或 Delete 可清除。",
+                "Press Backspace or Delete to clear.",
+                "Backspace или Delete очищает клавишу.");
+        }
+
         internal static string SleepSettingLabel()
         {
             return T("睡前自动存档", "Save before sleeping", "Сохранять перед сном");
@@ -1292,6 +1375,10 @@ namespace F5ForceSave
 
         internal static string SleepSettingTooltip()
         {
+            if (F5LoadKey.Current == UnityEngine.KeyCode.None)
+                return T("勾选后，每晚点“" + EndDayName() + "”时先存一份 F5 存档：读档界面标“| F5”，计入 F5 存档的保留份数。",
+                    "When on, clicking \"" + EndDayName() + "\" each night first makes an F5 save: it is marked \"| F5\" on the Load Game screen, and it counts toward the F5 saves kept.",
+                    "Если включено, каждый вечер при нажатии «" + EndDayName() + "» сначала делается сохранение F5: на экране загрузки оно помечено «| F5» и учитывается в числе хранимых сохранений F5.") + PlusNote();
             string key = F5LoadKey.Name();
             return T("勾选后，每晚点“" + EndDayName() + "”时先存一份 F5 存档：读档界面标“| F5”，按 " + key + " 可以读取，计入 F5 存档的保留份数。" + PlusNote(),
                 "When on, clicking \"" + EndDayName() + "\" each night first makes an F5 save: it is marked \"| F5\" on the Load Game screen, " + key + " loads it, and it counts toward the F5 saves kept." + PlusNote(),
@@ -1302,6 +1389,10 @@ namespace F5ForceSave
         internal static string SleepSaved(int day, PlayerStore.StoreState state, DateTime time)
         {
             string phase = Phase(state);
+            if (F5LoadKey.Current == UnityEngine.KeyCode.None)
+                return T("睡前已存档：第" + day + "天" + phase + " " + Clock(time) + "。",
+                    "Saved before sleeping: day " + day + ", " + phase + ", " + Clock(time) + ".",
+                    "Сохранено перед сном: день " + day + ", " + phase + ", " + Clock(time) + ".");
             string key = F5LoadKey.Name();
             return T("睡前已存档：第" + day + "天" + phase + " " + Clock(time) + "，按 " + key + " 读取。",
                 "Saved before sleeping: day " + day + ", " + phase + ", " + Clock(time) + ". " + key + " loads it.",
