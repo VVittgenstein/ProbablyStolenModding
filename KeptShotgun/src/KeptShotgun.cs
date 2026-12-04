@@ -5,7 +5,7 @@ using System.Globalization;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("KeptShotgun")]
-[assembly: System.Reflection.AssemblyVersion("1.1.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 
 namespace KeptShotgun
 {
@@ -29,6 +29,14 @@ namespace KeptShotgun
         {
             ModHelper.AddStartingPerk(ModId, PerkId, 1, StartingPerk.StartingPerkType.POSITIVE,
                 Text.PerkName, Text.PerkDescription, null, new string[0], 0, true);
+            try
+            {
+                Settings.Define();
+            }
+            catch (Exception e)
+            {
+                UnityEngine.Debug.LogWarning(LogPrefix + "registering the bargaining setting failed: " + e);
+            }
             PerkIcon.Register();
             // With the adapter (F5SnapshotSpec), F5 Quick Save Plus finds this mod's methods again for a dialogue line that
             // calls them; it does not allow saving while such a line is shown, so in play these lines do not reach a save.
@@ -68,6 +76,28 @@ namespace KeptShotgun
             if (ui != null)
                 ui.Notify(message, "default");
             UnityEngine.Debug.Log(LogPrefix + message);
+        }
+    }
+
+    internal static class Settings
+    {
+        private const string Section = "Bargaining";
+        internal const string ThreatenBonusKey = "threaten_bargain_bonus";
+        private static ConfigEntry<bool> threatenBonus;
+
+        internal static void Define()
+        {
+            ModConfig config = ModHelper.GetConfig(KeptShotgunMod.ModId);
+            if (config == null)
+                return;
+            threatenBonus = config.Define(ThreatenBonusKey, true, Section,
+                Text.SettingThreatenBonusLabel, Text.SettingThreatenBonusTip, false);
+            config.Save();
+        }
+
+        internal static bool ThreatenBargainBonusEnabled()
+        {
+            return threatenBonus == null || threatenBonus.Value;
         }
     }
 
@@ -607,15 +637,15 @@ namespace KeptShotgun
     // threatenMarkup (20) on the player's goods, trade reputation multipliers 0 (RecomputeTradeRepMultiplier), and
     // a reluctant acceptance line. On a regular customer the base game calls HandleFalseThreaten: -10 reputation
     // and the customer leaves, or -7 and the customer stays without a discount (50 percent each). With the perk
-    // and the shotgun kept, a regular customer leaves half of the time (-10, one of the base game's bargain leave
-    // lines, then PlayerStore.DismissCurrentClient), and otherwise loses 4 reputation and accepts the same terms
-    // as an aug: ThreatenAug runs with StoreClient.isAug set, since it decides success from the flag, and the flag
+    // and the shotgun kept, a regular customer's base acceptance chance is 50%. The optional bonuses use the same
+    // faction, event and Deal Maker inputs as ordinary bargaining. Refusal costs 10 reputation and ends the visit.
+    // Acceptance costs 4 reputation and uses the original item's price effects. ThreatenAug runs with StoreClient.isAug set, and the flag
     // is restored before CreateAcceptReluctantDialog picks its lines (AcceptReluctantDialogPatch) and after
     // ThreatenAug returns (the finalizer).
     [HarmonyPatch(typeof(BargainUIManager), nameof(BargainUIManager.ThreatenAug))]
     internal static class ThreatenPatch
     {
-        private const int LeaveChance = 50;
+        private const int BaseAcceptChance = 50;
         private const int LeaveReputationLoss = 10;
         private const int AcceptReputationLoss = 4;
 
@@ -629,6 +659,36 @@ namespace KeptShotgun
             return store != null && store.isShootingUnlocked && KeptShotgunMod.PerkActive();
         }
 
+        internal static int RegularAcceptChance(StoreClient client)
+        {
+            if (!Settings.ThreatenBargainBonusEnabled())
+                return BaseAcceptChance;
+            return UnityEngine.Mathf.Clamp(BaseAcceptChance + GetFactionRepBonus(client.clientFaction)
+                + GetEventCustomerBonus(client) + GetDealMakerBonus(), 0, 100);
+        }
+
+        private static int GetFactionRepBonus(string factionId)
+        {
+            StoreReputation rep = StoreReputation.GetStoreReputation(factionId);
+            if (rep == null)
+                return 0;
+            int bonus = rep.GetReputation() / 6;
+            if (bonus < 0)
+                bonus *= 2;
+            return bonus;
+        }
+
+        private static int GetEventCustomerBonus(StoreClient client)
+        {
+            return string.IsNullOrEmpty(client.eventSourceId) ? 0 : 15;
+        }
+
+        internal static int GetDealMakerBonus()
+        {
+            PlayerStore store = PlayerStore.Instance;
+            return store != null ? store.dealMakerBargainBonus : 0;
+        }
+
         private static bool Prefix(BargainUIManager __instance, ref bool ___threatenOffered)
         {
             Coercing = false;
@@ -639,13 +699,14 @@ namespace KeptShotgun
             if (client == null || client.isAug)
                 return true;
 
-            if (RNG.Roll(LeaveChance))
+            int acceptChance = RegularAcceptChance(client);
+            if (!RNG.Roll(acceptChance))
             {
                 ___threatenOffered = true;
                 StoreReputation.ModReputation(client.clientFaction, -LeaveReputationLoss, true);
                 string line = LocHelper.GetLocalizedDialogue("dialog_bargain_leave_" + RNG.GetRandomInt(1, 3).ToString(CultureInfo.InvariantCulture), new object[0]);
                 DialogUIManager.Instance.StartDialogue(new Dialogue().SetText(client.displayName, line).SetEndAction(LeaveNow), true);
-                UnityEngine.Debug.Log(KeptShotgunMod.LogPrefix + "'" + client.identifier + "' refused the threat and leaves; reputation -" + LeaveReputationLoss);
+                UnityEngine.Debug.Log(KeptShotgunMod.LogPrefix + "'" + client.identifier + "' refused the threat and leaves, acceptChance " + acceptChance + "%, reputation -" + LeaveReputationLoss);
                 return false;
             }
 
@@ -654,7 +715,7 @@ namespace KeptShotgun
             coerced = client;
             Coercing = true;
             client.isAug = true;
-            UnityEngine.Debug.Log(KeptShotgunMod.LogPrefix + "'" + client.identifier + "' gave in to the threat; reputation -" + AcceptReputationLoss);
+            UnityEngine.Debug.Log(KeptShotgunMod.LogPrefix + "'" + client.identifier + "' gave in to the threat, acceptChance " + acceptChance + "%, reputation -" + AcceptReputationLoss);
             return true;
         }
 
@@ -702,7 +763,24 @@ namespace KeptShotgun
         private static void Postfix(string key, ref string __result)
         {
             if (key == InfoKey && ThreatenPatch.Applies())
-                __result = Text.ThreatenInfo();
+                __result = Settings.ThreatenBargainBonusEnabled() ? Text.ThreatenInfoWithBonus() : Text.ThreatenInfo();
+        }
+    }
+
+    [HarmonyPatch(typeof(BargainUIManager), nameof(BargainUIManager.GetBargainTooltip))]
+    internal static class ThreatenTooltipPatch
+    {
+        private static void Postfix(BargainType type, ref string __result)
+        {
+            if (type != BargainType.Threaten || !ThreatenPatch.Applies())
+                return;
+            StoreClient client = KeptShotgunMod.CurrentClient();
+            if (client == null)
+                return;
+            int accept = ThreatenPatch.RegularAcceptChance(client);
+            int leave = 100 - accept;
+            int dealMaker = Settings.ThreatenBargainBonusEnabled() ? ThreatenPatch.GetDealMakerBonus() : 0;
+            __result = Text.ThreatenButtonTooltip(accept, leave, dealMaker);
         }
     }
 
@@ -773,6 +851,39 @@ namespace KeptShotgun
             return T("用枪威胁这位顾客，要求在这次交易中拿到更好的价格。改造体会接受；普通顾客一半会接受（声望 -4），一半会离开（声望 -10）。",
                 "Threaten this customer with your gun to get better prices in this trade. An aug accepts; a regular customer accepts half of the time (-4 reputation) and leaves otherwise (-10 reputation).",
                 "Пригрозить клиенту оружием, чтобы получить в этой сделке цены получше. Ауг соглашается; обычный клиент соглашается в половине случаев (репутация -4), а в остальных уходит (репутация -10).");
+        }
+
+        internal static string SettingThreatenBonusLabel()
+        {
+            return T("威胁享受议价加成", "Apply bargaining bonuses to Threaten", "Бонусы переговоров для угрозы");
+        }
+
+        internal static string SettingThreatenBonusTip()
+        {
+            return T("开启后，用“威胁”要求普通顾客打折时，基础 50% 的接受概率会计入派系声望、事件顾客与谈判专家加成（范围 0% 至 100%）。改造体仍必定接受，威胁价格幅度维持 20%。关闭后恢复固定 50%。",
+                "When enabled, threatening a regular customer starts at a 50% accept chance and applies faction reputation, event customer, and Deal Maker bonuses (clamped to 0% to 100%). Augs still always accept, and the price change stays 20%. When disabled, regular customers use a fixed 50% chance.",
+                "Если включено, при угрозе обычному клиенту к базовому шансу принятия 50% применяются бонусы от репутации во фракции, событийного клиента и сделкодела (в пределах от 0% до 100%). Ауги по-прежнему соглашаются всегда, а изменение цены остаётся 20%. Если выключено, для обычного клиента действует фиксированный шанс 50%.");
+        }
+
+        internal static string ThreatenInfoWithBonus()
+        {
+            return T("用枪威胁这位顾客，要求在这次交易中拿到更好的价格。改造体会接受；普通顾客基础接受概率为 50%，并受派系声望、事件顾客与谈判专家加成影响，接受时声望 -4，否则离开且声望 -10。",
+                "Threaten this customer with your gun to get better prices in this trade. An aug accepts; a regular customer starts at a 50% chance to accept (-4 reputation), modified by faction reputation, event customer, and Deal Maker bonuses, and leaves otherwise (-10 reputation).",
+                "Пригрозить клиенту оружием, чтобы получить в этой сделке цены получше. Ауг соглашается; у обычного клиента базовый шанс согласиться 50% (репутация -4) с учётом бонусов от репутации во фракции, событийного клиента и сделкодела, иначе он уходит (репутация -10).");
+        }
+
+        internal static string ThreatenButtonTooltip(int accept, int leave, int dealMakerBonus)
+        {
+            string tip = T("普通顾客接受：" + N(accept) + "%\n普通顾客掉头走人：" + N(leave) + "%\n改造体：必定接受",
+                "Regular customer accepts: " + N(accept) + "%\nRegular customer walks out: " + N(leave) + "%\nAug: always accepts",
+                "Обычный клиент (шанс принятия): " + N(accept) + "%\nОбычный клиент (шанс ухода): " + N(leave) + "%\nАуг: всегда соглашается");
+            if (dealMakerBonus > 0)
+            {
+                string bonus = LocHelper.GetLocalizedMechanic("mech_bargain_deal_maker_bonus", new object[] { dealMakerBonus });
+                if (!string.IsNullOrEmpty(bonus))
+                    tip += "\n\n" + bonus;
+            }
+            return tip;
         }
 
         internal static string Robbed(int cash, int items, int crime)
