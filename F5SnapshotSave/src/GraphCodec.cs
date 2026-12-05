@@ -47,7 +47,7 @@ namespace F5SnapshotSave
     // Existing objects are written as a path: S<type id>:<static field id> followed by .<instance field id> steps.
     // Up to 0.7.1 snapshots also had the category K (the current session of CorpPresence) and the path steps
     // .a<array index>, .i<list index>, .k<dictionary key> (paths into the state of CorpPresence), with the root
-    // corpPortraits; 0.8.0 no longer supports CorpPresence (T-029, yzz 2026-11-12), and a snapshot with any of them is
+    // corpPortraits; 0.8.0 no longer supports CorpPresence (T-029, 2026-11-12), and a snapshot with any of them is
     // not read (the whole snapshot falls back).
     internal static class Codec
     {
@@ -908,7 +908,7 @@ namespace F5SnapshotSave
         private readonly HashSet<int> inProgress = new HashSet<int>();
 
         // The root in which F5 Quick Save Plus up to 0.7.1 stored the portraits of CorpPresence visitors. 0.8.0 no longer
-        // supports CorpPresence (T-029, yzz 2026-11-12) and does not read a snapshot that has this root: its visitors
+        // supports CorpPresence (T-029, 2026-11-12) and does not read a snapshot that has this root: its visitors
         // would come back without their portraits.
         private const string CorpPortraitsRoot = "corpPortraits";
 
@@ -1198,10 +1198,8 @@ namespace F5SnapshotSave
                             // RichTextBuilder's arrays are then filled through normal array operations.
                             if (SnapshotTuples.IsTuple(t)) objs[id] = SnapshotTuples.Access(t).Create();
                             else if (t == typeof(RichTextBuilder)) objs[id] = new RichTextBuilder();
-                            // 0.8.0: a readonly instance field of the type or of any of its base types (the fields written,
-                            // SnapshotContext.CopyFields). Up to 0.7.1, and in the 0.8.0 code of the first review on
-                            // 2026-11-12, only the type's own fields counted, so that a base type's readonly collection
-                            // stayed null and the read-back failed (Codex code review, 2026-11-12).
+                            // Run the constructor for inherited readonly fields as well, so their collections
+                            // exist when the snapshot reader restores their contents.
                             else if (ctx.CopyFields(t).Exists(f => f.IsReadOnly)) objs[id] = New(t);
                             else objs[id] = FormatterServices.GetUninitializedObject(t);
                             break;

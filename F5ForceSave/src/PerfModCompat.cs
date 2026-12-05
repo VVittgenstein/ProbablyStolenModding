@@ -11,12 +11,14 @@ namespace F5ForceSave
         private const string WindowId = "f5_performance_overlap";
         private const string Shown = "VVittgenstein.F5.perf.v1.notice";
         private static readonly string[] Ids = {
-            "SaveOptimizer", "sold_stock_optimizer", "agy.sleep_lag_optimizer", "ps_qol_hub", "perf_tuner", "chiqingsan.BetterPerformance"
+            "SaveOptimizer", "sold_stock_optimizer", "agy.sleep_lag_optimizer", "ps_qol_hub", "perf_tuner", "chiqingsan.BetterPerformance",
+            "perf.shop-optimizer", "local.LateGameTurbo"
         };
         private static readonly int[] Overlap = {
             PerfCoordinator.SoldLoad | PerfCoordinator.SoldCompact, PerfCoordinator.SoldLoad | PerfCoordinator.SoldCompact,
             PerfCoordinator.SoldLoad, PerfCoordinator.SoldLoad,
-            PerfCoordinator.SoldLoad | PerfCoordinator.GridSlots, PerfCoordinator.SoldLoad | PerfCoordinator.GridSlots
+            PerfCoordinator.SoldLoad | PerfCoordinator.GridSlots, PerfCoordinator.SoldLoad | PerfCoordinator.GridSlots,
+            PerfCoordinator.SoldLoad, PerfCoordinator.SoldLoad | PerfCoordinator.SoldCompact | PerfCoordinator.GridSlots
         };
         private static float nextMenuCheck;
         private static int lastYield;
@@ -42,9 +44,12 @@ namespace F5ForceSave
             return enabledMask & yield;
         }
 
+        private static void Prefix() { }
+
         [HarmonyPostfix]
-        private static void Postfix(int enabledMask, ref int __result)
+        private static void Postfix(int enabledMask, ref int __result, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             lastYield = Detect(enabledMask, null);
             __result |= lastYield;
             var mods = ModLoader.Mods;
@@ -163,15 +168,17 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(MainMenuUIController), "Update")]
     internal static class PerfNoticeMenu
     {
-        private static void Postfix() { PerfModCompat.CheckMenu(); }
+        private static void Prefix() { }
+        private static void Postfix(bool __runOriginal) { if (__runOriginal) PerfModCompat.CheckMenu(); }
     }
 
     [HarmonyPatch(typeof(EmporiumEntry), "Start")]
     internal static class PerfNoticeEntry
     {
-        private static void Finalizer(Exception __exception)
+        private static void Prefix() { }
+        private static void Finalizer(Exception __exception, bool __runOriginal)
         {
-            if (__exception == null) PerfModCompat.Check(false);
+            if (__runOriginal && __exception == null) PerfModCompat.Check(false);
         }
     }
 }

@@ -23,7 +23,7 @@ namespace F5SnapshotSave
         private const string BargainOpenKey = "snap.bargainOpen";
         private const string BargainFieldsKey = "snap.bargainFields";
         private const string SpriteKey = "snap.sprite";
-        private static readonly string[] Keys = { FormatKey, DayKey, StateKey, TimeKey, GraphKey, DialogKey, NegotiationKey, BargainOpenKey, BargainFieldsKey, SpriteKey };
+        internal static readonly string[] Keys = { FormatKey, DayKey, StateKey, TimeKey, GraphKey, DialogKey, NegotiationKey, BargainOpenKey, BargainFieldsKey, SpriteKey };
 
         // Haggling state that BargainUIManager keeps for the customer it tracks; Refresh resets it when the tracked
         // customer is not the one at the counter.
@@ -65,7 +65,7 @@ namespace F5SnapshotSave
         // 0.8.0: why no snapshot can be written. Counter: something of the counter group (the customer at the counter,
         // the conversation, the haggling state, the counter items' features) cannot be stored. Feedback: a customer of the
         // chemical feedback list cannot be stored; such customers are not in the F5ForceSave-format queue and cannot be
-        // created again by identifier (yzz 2026-11-12, T-029 quote 10). Queue: the snapshot fails its read-back check
+        // created again by identifier (2026-11-12, T-029 quote 10). Queue: the snapshot fails its read-back check
         // without a customer to leave out and without a customer at the counter.
         internal enum Refusal
         {
@@ -481,24 +481,34 @@ namespace F5SnapshotSave
             }
         }
 
-        internal static void WriteKeys(Captured cap, int day, PlayerStore.StoreState state)
+        internal static void WriteKeys(PlayerStore store, Captured cap, int day, PlayerStore.StoreState state)
         {
-            Set(FormatKey, Codec.Format.ToString(CultureInfo.InvariantCulture));
-            Set(DayKey, day.ToString(CultureInfo.InvariantCulture));
-            Set(StateKey, ((int)state).ToString(CultureInfo.InvariantCulture));
-            Set(TimeKey, DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture));
-            Set(GraphKey, cap.Graph);
-            Set(DialogKey, cap.DialogState);
-            Set(NegotiationKey, cap.NegotiationOpen ? "1" : "0");
-            Set(BargainOpenKey, cap.BargainOpen ? "1" : "0");
-            Set(BargainFieldsKey, cap.BargainFields);
-            Set(SpriteKey, cap.Sprite ?? "");
+            Set(store, FormatKey, Codec.Format.ToString(CultureInfo.InvariantCulture));
+            Set(store, DayKey, day.ToString(CultureInfo.InvariantCulture));
+            Set(store, StateKey, ((int)state).ToString(CultureInfo.InvariantCulture));
+            Set(store, TimeKey, DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture));
+            Set(store, GraphKey, cap.Graph);
+            Set(store, DialogKey, cap.DialogState);
+            Set(store, NegotiationKey, cap.NegotiationOpen ? "1" : "0");
+            Set(store, BargainOpenKey, cap.BargainOpen ? "1" : "0");
+            Set(store, BargainFieldsKey, cap.BargainFields);
+            Set(store, SpriteKey, cap.Sprite ?? "");
         }
 
-        internal static void ClearKeys()
+        internal static void RemoveForWrite(PlayerStore store, out SlotKeys removed)
+        {
+            removed = null;
+            if (store.modData != null && store.modData.ContainsKey(ModId + ":" + GraphKey))
+            {
+                removed = new SlotKeys(store, ModId, Keys);
+                removed.Clear();
+            }
+        }
+
+        internal static void ClearKeys(PlayerStore store)
         {
             foreach (string key in Keys)
-                ModHelper.RemoveModData(ModId, key);
+                store.modData?.Remove(ModId + ":" + key);
         }
 
         internal static bool Present()
@@ -593,7 +603,7 @@ namespace F5SnapshotSave
 
         // Reads the snapshot of the save that was loaded, in ModHook.OnGameLoadedLate, with the adapters collected for
         // this read. Up to 0.7.1 a snapshot that pointed at the state of CorpPresence was read on the first shutter update
-        // instead; 0.8.0 no longer supports CorpPresence (T-029, yzz 2026-11-12) and does not read such a snapshot.
+        // instead; 0.8.0 no longer supports CorpPresence (T-029, 2026-11-12) and does not read such a snapshot.
         internal static Restored Read(out List<string> errors)
         {
             return ReadStored(Take(), SpecAdapters.Collect(), out errors);
@@ -866,9 +876,9 @@ namespace F5SnapshotSave
                 bargain.OpenUI();
         }
 
-        private static void Set(string key, string value)
+        private static void Set(PlayerStore store, string key, string value)
         {
-            ModHelper.SetModData(ModId, key, value);
+            store.ModData()[ModId + ":" + key] = value ?? "";
         }
 
         private static string Get(string key)

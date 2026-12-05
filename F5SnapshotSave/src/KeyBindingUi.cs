@@ -25,8 +25,10 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(KeyBindHelper), nameof(KeyBindHelper.PollCapture))]
     internal static class ClearCapturedKeyPatch
     {
-        private static void Postfix(ref KeyCode key, KeyBindHelper.CaptureResult __result)
+        private static void Prefix() { }
+        private static void Postfix(ref KeyCode key, KeyBindHelper.CaptureResult __result, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             if (__result == KeyBindHelper.CaptureResult.Key && (key == KeyCode.Backspace || key == KeyCode.Delete) &&
                 KeyBindingUi.OwnRow(KeyBindHelper.CapturingOptionId)) key = KeyCode.None;
         }
@@ -35,8 +37,9 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(GameOptionUIManager), "FindPendingKeyOwner")]
     internal static class UnboundKeyOwnerPatch
     {
-        private static bool Prefix(KeyCode key, string exceptOptionId, ref string __result)
+        private static bool Prefix(KeyCode key, string exceptOptionId, ref string __result, bool __runOriginal)
         {
+            if (!__runOriginal) return false;
             if (key != KeyCode.None || !KeyBindingUi.OwnRow(exceptOptionId)) return true;
             __result = null;
             return false;
@@ -46,8 +49,9 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(GameOptionUIManager), "SetKeyBindStatus")]
     internal static class ClearKeyHintPatch
     {
-        private static void Prefix(ref string text)
+        private static void Prefix(ref string text, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             if (!string.IsNullOrEmpty(text) && KeyBindingUi.OwnRow(KeyBindHelper.CapturingOptionId))
                 text += " " + Text.ClearKeyHint();
         }

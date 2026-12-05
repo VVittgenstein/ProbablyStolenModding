@@ -73,6 +73,6 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(StartOfDayUIManager), nameof(StartOfDayUIManager.InitPanel))]
     internal static class CaptureMorningReportPatch
     {
-        private static void Prefix() { MorningReport.Capture(); }
+        private static void Prefix(bool __runOriginal) { if (__runOriginal) MorningReport.Capture(); }
     }
 }

@@ -74,6 +74,7 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(StoreShutterButton), nameof(StoreShutterButton.ToggleShutterDoor))]
     internal static class ObserveDoorToggle
     {
+        private static void Prefix() { }
         private static void Postfix(StoreShutterButton __instance, bool ___isClosed, bool __runOriginal)
         {
             if (__runOriginal && ReferenceEquals(__instance, StoreShutterButton.Instance) && __instance.shutterGameObject != null && QuickHistory.Handles())
@@ -84,6 +85,7 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(StoreShutterButton), nameof(StoreShutterButton.ForceImmediateClose))]
     internal static class EndDoorMovement
     {
+        private static void Prefix() { }
         private static void Postfix(StoreShutterButton __instance, bool __runOriginal)
         {
             if (__runOriginal && ReferenceEquals(__instance, StoreShutterButton.Instance) && QuickHistory.Handles()) ShutterRestore.Observe(null, true);

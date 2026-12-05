@@ -469,21 +469,20 @@ namespace F5ForceSave
 
     internal static class SoldIL
     {
-        private static MethodBase TargetMethod() { return PerfCoordinator.TargetFor(typeof(SoldIL)); }
-        [HarmonyTranspiler]
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
-        { return PerfCoordinator.ReceiptTranspiler(instructions); }
-
         private static readonly MethodInfo ShapeState = AccessTools.DeclaredMethod(typeof(GameItem), nameof(GameItem.ValidateShapeState));
         private static readonly MethodInfo ItemView = AccessTools.DeclaredMethod(typeof(GameItem), nameof(GameItem.Validate));
         private static readonly MethodInfo ParentView = AccessTools.DeclaredMethod(typeof(GameInventory), nameof(GameInventory.Validate));
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            var il = new List<CodeInstruction>(instructions);
+            return PerfCoordinator.Convert(original, instructions, Transform);
+        }
+
+        private static IEnumerable<CodeInstruction> Transform(List<CodeInstruction> il)
+        {
             var calls = il.FindAll(i => i.Calls(ParentView));
-            if (calls.Count != 1 || calls[0].opcode != OpCodes.Callvirt) return PerfCoordinator.ShapeMiss(il);
+            if (calls.Count != 1 || calls[0].opcode != OpCodes.Callvirt) return null;
             int index = il.IndexOf(calls[0]);
-            if (index == 0 || !il[index-1].Calls(AccessTools.PropertyGetter(typeof(GameItem), "parentInventory"))) return PerfCoordinator.ShapeMiss(il);
+            if (index == 0 || !il[index-1].Calls(AccessTools.PropertyGetter(typeof(GameItem), "parentInventory"))) return null;
             calls[0].opcode = OpCodes.Call;
             calls[0].operand = new Action<GameInventory>(SoldRuntime.ValidateParent).Method;
             return il;
@@ -495,9 +494,7 @@ namespace F5ForceSave
                 AccessTools.DeclaredMethod(typeof(GameItemElement),"Validate"),AccessTools.DeclaredMethod(typeof(GameItemElement),"ValidateSelectLocked"),
                 AccessTools.DeclaredMethod(typeof(GameItem),"ComputeModifiedShapeState"),ShapeState})
             {
-                var patches=Harmony.GetPatchInfo(method);
-                if(patches!=null) foreach(string owner in patches.Owners)
-                    if (owner!="mod."+typeof(SoldRuntime).Namespace) return false;
+                if (!PerfCoordinator.OnlyKnownHook(method)) return false;
             }
             return true;
         }
@@ -517,6 +514,25 @@ namespace F5ForceSave
         }
 
         private static readonly MethodInfo Lookup = AccessTools.DeclaredMethod(typeof(EmporiumEntry), nameof(EmporiumEntry.GetItemFromSoldElement));
+        private static OpCode LongBranch(OpCode op)
+        {
+            if (op == OpCodes.Br_S) return OpCodes.Br;
+            if (op == OpCodes.Brfalse_S) return OpCodes.Brfalse;
+            if (op == OpCodes.Brtrue_S) return OpCodes.Brtrue;
+            if (op == OpCodes.Beq_S) return OpCodes.Beq;
+            if (op == OpCodes.Bge_S) return OpCodes.Bge;
+            if (op == OpCodes.Bgt_S) return OpCodes.Bgt;
+            if (op == OpCodes.Ble_S) return OpCodes.Ble;
+            if (op == OpCodes.Blt_S) return OpCodes.Blt;
+            if (op == OpCodes.Bne_Un_S) return OpCodes.Bne_Un;
+            if (op == OpCodes.Bge_Un_S) return OpCodes.Bge_Un;
+            if (op == OpCodes.Bgt_Un_S) return OpCodes.Bgt_Un;
+            if (op == OpCodes.Ble_Un_S) return OpCodes.Ble_Un;
+            if (op == OpCodes.Blt_Un_S) return OpCodes.Blt_Un;
+            if (op == OpCodes.Leave_S) return OpCodes.Leave;
+            return op;
+        }
+
         private static bool NativeLookupLoop(List<CodeInstruction> actual)
         {
             // The pinned SDK method contains the getter, enumerator, UID comparison,
@@ -526,13 +542,22 @@ namespace F5ForceSave
             for (int i = 0; i < actual.Count; i++)
             {
                 var a = actual[i]; var b = expected[i];
-                if (a.opcode != b.opcode || a.blocks.Count != b.blocks.Count) return false;
+                if (LongBranch(a.opcode) != LongBranch(b.opcode) || a.blocks.Count != b.blocks.Count) return false;
                 for (int k = 0; k < a.blocks.Count; k++)
                     if (a.blocks[k].blockType != b.blocks[k].blockType || a.blocks[k].catchType != b.blocks[k].catchType) return false;
                 if (a.operand is Label al && b.operand is Label bl)
                 {
                     int to = actual.FindIndex(op => op.labels.Contains(al));
                     if (to < 0 || expected.FindIndex(op => op.labels.Contains(bl)) != to) return false;
+                }
+                else if (a.operand is Label[] ax && b.operand is Label[] bx)
+                {
+                    if (ax.Length != bx.Length) return false;
+                    for (int k = 0; k < ax.Length; k++)
+                    {
+                        int to = actual.FindIndex(op => op.labels.Contains(ax[k]));
+                        if (to < 0 || expected.FindIndex(op => op.labels.Contains(bx[k])) != to) return false;
+                    }
                 }
                 else if (a.operand is LocalBuilder av && b.operand is LocalBuilder bv)
                 {
@@ -546,19 +571,19 @@ namespace F5ForceSave
         internal static IEnumerable<CodeInstruction> Views(IEnumerable<CodeInstruction> input, bool lookup)
         {
             var code = new List<CodeInstruction>(input);
-            if (lookup && !NativeLookupLoop(code)) return code;
+            if (lookup && !NativeLookupLoop(code)) return null;
             var found = code.FindAll(x => x.Calls(Children));
             if (found.Count != (lookup ? 1 : 2))
-                return PerfCoordinator.ShapeMiss(code);
+                return null;
             for (int k = 0; k < found.Count; ++k)
             {
                 int j = code.IndexOf(found[k]);
                 if (Boundary(found[k]) || j + 2 >= code.Count)
-                    return PerfCoordinator.ShapeMiss(code);
+                    return null;
                 if (lookup && !code[j + 1].Calls(EnumeratorMethod))
-                    return PerfCoordinator.ShapeMiss(code);
+                    return null;
                 if (!lookup && !(k == 0 ? code[j + 1].Calls(Count) : code[j + 2].Calls(Item)))
-                    return PerfCoordinator.ShapeMiss(code);
+                    return null;
             }
 
             var result = new List<CodeInstruction>();
@@ -583,17 +608,17 @@ namespace F5ForceSave
             var test = ContainsMethod;
             var write = accept ? AddMethod : RemoveMethod;
             if (code.FindAll(x => x.Calls(test)).Count != 1 || code.FindAll(x => x.Calls(write)).Count != 1)
-                return PerfCoordinator.ShapeMiss(code);
+                return null;
             foreach (var x in code)
                 if ((x.Calls(test) || x.Calls(write)) && Boundary(x))
-                    return PerfCoordinator.ShapeMiss(code);
+                    return null;
             FieldInfo items = null;
             if (!accept)
             {
                 var fields = code.FindAll(op => op.opcode == OpCodes.Ldfld && op.operand is FieldInfo f &&
                     f.DeclaringType == typeof(GameGridInventory) && f.Name == "items" && f.FieldType == typeof(List<GameItem>));
                 if (fields.Count != 2 || code.FindAll(op => op.Calls(ShapeState)).Count != 1 ||
-                    code.FindAll(op => op.Calls(ItemView)).Count != 1) return PerfCoordinator.ShapeMiss(code);
+                    code.FindAll(op => op.Calls(ItemView)).Count != 1) return null;
                 items = (FieldInfo)fields[0].operand;
             }
             var result = new List<CodeInstruction>();
@@ -604,7 +629,7 @@ namespace F5ForceSave
                     // Branches to these calls must still load both added arguments.
                     var loadGrid = new CodeInstruction(OpCodes.Ldarg_0);
                     loadGrid.labels.AddRange(op.labels);
-                    if (op.blocks.Count != 0) return PerfCoordinator.ShapeMiss(code);
+                    if (op.blocks.Count != 0) return null;
                     result.Add(loadGrid);
                     result.Add(new CodeInstruction(OpCodes.Ldarg_0));
                     result.Add(new CodeInstruction(OpCodes.Ldfld, items));
@@ -630,16 +655,11 @@ namespace F5ForceSave
 
     internal static class OpenPatch
     {
-        private static MethodBase TargetMethod() { return PerfCoordinator.TargetFor(typeof(OpenPatch)); }
-        [HarmonyTranspiler]
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
-        {
-            return PerfCoordinator.ReceiptTranspiler(instructions);
-        }
-
         [HarmonyPriority(Priority.Last)]
-        private static void Prefix(out SoldRuntime.Token __state)
+        private static void Prefix(bool __runOriginal, out SoldRuntime.Token __state)
         {
+            __state = default;
+            if (!__runOriginal) return;
             __state = SoldRuntime.Mark();
             SoldRuntime.EnterSold(true);
         }
@@ -649,61 +669,42 @@ namespace F5ForceSave
             SoldRuntime.Restore(__state);
         }
 
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            return SoldIL.Views(instructions, false);
+            return PerfCoordinator.Convert(original, instructions, input => SoldIL.Views(input, false));
         }
     }
 
     internal static class LookupPatch
     {
-        private static MethodBase TargetMethod() { return PerfCoordinator.TargetFor(typeof(LookupPatch)); }
-        [HarmonyTranspiler]
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            return PerfCoordinator.ReceiptTranspiler(instructions);
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
-        {
-            return SoldIL.Views(instructions, true);
+            return PerfCoordinator.Convert(original, instructions, input => SoldIL.Views(input, true));
         }
     }
 
     internal static class AcceptPatch
     {
-        private static MethodBase TargetMethod() { return PerfCoordinator.TargetFor(typeof(AcceptPatch)); }
-        [HarmonyTranspiler]
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            return PerfCoordinator.ReceiptTranspiler(instructions);
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
-        {
-            return SoldIL.ListCalls(instructions, true);
+            return PerfCoordinator.Convert(original, instructions, input => SoldIL.ListCalls(input, true));
         }
     }
 
     internal static class ExpelPatch
     {
-        private static MethodBase TargetMethod() { return PerfCoordinator.TargetFor(typeof(ExpelPatch)); }
-        [HarmonyTranspiler]
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            return PerfCoordinator.ReceiptTranspiler(instructions);
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
-        {
-            return SoldIL.ListCalls(instructions, false);
+            return PerfCoordinator.Convert(original, instructions, input => SoldIL.ListCalls(input, false));
         }
     }
 
     internal static class LoadPatch
     {
-        private static void Prefix(GameInventory __1, out SoldRuntime.Token __state)
+        private static void Prefix(GameInventory __1, bool __runOriginal, out SoldRuntime.Token __state)
         {
+            __state = default;
+            if (!__runOriginal) return;
             __state = SoldRuntime.Mark();
             SoldRuntime.Active = null;
             if (__1 == null || __1.GetType() != typeof(GameGridInventory))
@@ -734,8 +735,10 @@ namespace F5ForceSave
 
     internal static class DecodePatch
     {
-        private static void Prefix(List<SaveItemNode> __0, out SoldRuntime.DecodeFrame __state)
+        private static void Prefix(List<SaveItemNode> __0, bool __runOriginal, out SoldRuntime.DecodeFrame __state)
         {
+            __state = default;
+            if (!__runOriginal) return;
             __state = SoldRuntime.BeginDecode(__0);
         }
 
@@ -753,8 +756,10 @@ namespace F5ForceSave
 
     internal static class BulkPatch
     {
-        private static void Prefix(out SoldRuntime.Token __state)
+        private static void Prefix(bool __runOriginal, out SoldRuntime.Token __state)
         {
+            __state = default;
+            if (!__runOriginal) return;
             __state = SoldRuntime.Mark();
             SoldRuntime.EnterSold(false);
         }

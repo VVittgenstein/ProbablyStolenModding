@@ -12,8 +12,9 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(ModConfigWindow), "BuildEntry")]
     internal static class SaveSettingsCountRowPatch
     {
-        private static bool Prefix(CustomUIBuilder b, ModConfig config, ConfigEntry entry)
+        private static bool Prefix(CustomUIBuilder b, ModConfig config, ConfigEntry entry, bool __runOriginal)
         {
+            if (!__runOriginal) return false;
             if (config.ModId != F5ForceSaveMod.ModId || entry.Key != SaveSettings.CountKey) return true;
             string label = entry.Label();
             if (entry.Tooltip != null)
@@ -98,6 +99,14 @@ namespace F5ForceSave
             slider.SetInteractable(SaveSettings.CanAdjust(limit.GetBool(), matched));
             match.SetInteractable(limit.GetBool());
             value.SetText(count.ToString(CultureInfo.InvariantCulture));
+        }
+
+        internal bool MatchesApplied(ModConfig target)
+        {
+            return ReferenceEquals(config, target) && window.IsAlive &&
+                Equals(config.Get(SaveSettings.LimitKey).BoxedValue, limit.GetBool()) &&
+                Equals(config.Get(SaveSettings.MatchKey).BoxedValue, match.GetBool()) &&
+                Equals(config.Get(SaveSettings.CountKey).BoxedValue, Mathf.RoundToInt(slider.GetFloat()));
         }
 
         internal void PrepareApply()
@@ -199,8 +208,10 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(ModConfigWindow), nameof(ModConfigWindow.Open))]
     internal static class SaveSettingsOpenPatch
     {
-        private static void Postfix(CustomUIWindow __result)
+        private static void Prefix() { }
+        private static void Postfix(CustomUIWindow __result, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             try { SaveSettingsControls.Attach(__result); }
             catch (Exception e) { Debug.LogWarning(F5ForceSaveMod.LogPrefix + "settings UI: " + e.Message); }
         }
@@ -209,39 +220,46 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(ModConfigWindow), "Apply")]
     internal static class SaveSettingsApplyPatch
     {
-        private static bool Prefix(CustomUIWindow window, out bool __state)
+        private static bool Prefix(CustomUIWindow window, bool __runOriginal, out SaveSettingsControls __state)
         {
-            __state = false;
+            __state = null;
+            if (!__runOriginal) return false;
+            if (window == null || !window.IsAlive) return true;
             SaveSettingsControls view = SaveSettingsControls.For(window);
             if (view == null) return true;
             if (view.AskBeforeApply()) return false;
             view.PrepareApply();
-            __state = true;
+            __state = view;
             return true;
         }
 
-        private static void Postfix(CustomUIWindow window, bool __state)
+        private static void Postfix(CustomUIWindow window, ModConfig config, bool __runOriginal, SaveSettingsControls __state)
         {
-            if (!__state) return;
+            if (!__runOriginal || __state == null || !ReferenceEquals(__state, SaveSettingsControls.For(window)) ||
+                !__state.MatchesApplied(config)) return;
             PerfCoordinator.Refresh();
-            SaveSettingsControls view = SaveSettingsControls.For(window);
-            if (view == null) return;
-            view.Refresh();
             int limit = SaveSettings.CurrentLimit();
             Debug.Log(F5ForceSaveMod.LogPrefix + "save settings applied: F5 saves " + (limit > 0 ? "limited to " + limit.ToString(CultureInfo.InvariantCulture) : "not limited")
                 + ", copy exclusion " + (SaveSettings.ExcludeManualOnCopy ? "on" : "off"));
+        }
+
+        private static void Finalizer(CustomUIWindow window, SaveSettingsControls __state)
+        {
+            if (__state != null && window.IsAlive && ReferenceEquals(__state, SaveSettingsControls.For(window))) __state.Refresh();
         }
     }
 
     [HarmonyPatch(typeof(ModConfigWindow), "ResetWidgets")]
     internal static class SaveSettingsResetPatch
     {
-        private static void Postfix(CustomUIWindow window) { SaveSettingsControls.For(window)?.Reset(); }
+        private static void Prefix() { }
+        private static void Postfix(CustomUIWindow window, bool __runOriginal) { if (__runOriginal) SaveSettingsControls.For(window)?.Reset(); }
     }
 
     [HarmonyPatch(typeof(GameOptionUIManager), nameof(GameOptionUIManager.OnApplySetting))]
     internal static class SaveSettingsGameOptionsPatch
     {
-        private static void Postfix() { SaveSettingsControls.RefreshOpen(); }
+        private static void Prefix() { }
+        private static void Postfix(bool __runOriginal) { if (__runOriginal) SaveSettingsControls.RefreshOpen(); }
     }
 }

@@ -18,12 +18,19 @@ namespace F5SnapshotSave
             internal SavePreviewData Preview;
             internal List<SaveHistoryEntry> History;
         }
-        private static Plan current;
+        internal struct State
+        {
+            internal bool Entered;
+            internal Plan Previous;
+        }
+        [ThreadStatic] private static Plan current;
         private static bool ready;
 
-        private static bool Prefix(int slotId, ref int __result, out Plan __state)
+        private static bool Prefix(int slotId, ref int __result, bool __runOriginal, out State __state)
         {
-            __state = current;
+            __state = default;
+            if (!__runOriginal) return false;
+            __state = new State { Entered = true, Previous = current };
             current = null;
             if (!SaveSettings.ExcludeManualOnCopy || !QuickHistory.Handles()) return true;
             __result = -1;
@@ -50,9 +57,9 @@ namespace F5SnapshotSave
             return false;
         }
 
-        private static Exception Finalizer(Plan __state, Exception __exception)
+        private static Exception Finalizer(State __state, Exception __exception)
         {
-            current = __state;
+            if (__state.Entered) current = __state.Previous;
             return __exception;
         }
 

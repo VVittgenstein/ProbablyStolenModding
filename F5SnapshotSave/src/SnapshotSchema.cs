@@ -117,7 +117,7 @@ namespace F5SnapshotSave
         // The table this mod ships: the game, this mod and the kept integrations (Pen_mod_pipette, vanilla_gun_expansion)
         // as installed when it was built. Since 0.8.0 the mods that follow the spec (GunsmithExpansion, Moneylending,
         // KeptShotgun) are not in it; their adapters hand over their own tables. CorpPresence, an integration up to
-        // 0.7.1, is not in it either (T-029, yzz 2026-11-12).
+        // 0.7.1, is not in it either (T-029, 2026-11-12).
         private static FieldTable Shipped
         {
             get
@@ -138,7 +138,7 @@ namespace F5SnapshotSave
 
         // 0.8.0: called before a snapshot is written. When the game's code differs from the shipped table (after a game
         // update and before this mod is built again, or on open_beta), the whole save fails as up to 0.7.1 (plan 3.14,
-        // yzz 2026-11-10); the exception is not caught by the checks that leave single customers out.
+        // 2026-11-10); the exception is not caught by the checks that leave single customers out.
         internal static void CheckGame()
         {
             if (Shipped == null) throw new InvalidOperationException("snapshot field schema is missing");

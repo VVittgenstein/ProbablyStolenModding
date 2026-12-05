@@ -21,7 +21,7 @@ namespace F5SnapshotSave
         private const string WantedNameKey = "today.wantedName";
         private const string WantedIdKey = "today.wantedId";
         private const string CallNextKey = "today.callNextWhenPossible";
-        private static readonly string[] Keys = { DayKey, StateKey, FrontCounterKey, QueueKey, ReportFiledKey, WantedVisitedKey, WantedNameKey, WantedIdKey, CallNextKey };
+        internal static readonly string[] Keys = { DayKey, StateKey, FrontCounterKey, QueueKey, ReportFiledKey, WantedVisitedKey, WantedNameKey, WantedIdKey, CallNextKey };
 
         internal sealed class Loaded
         {
@@ -34,23 +34,23 @@ namespace F5SnapshotSave
 
         internal static void Write(PlayerStore store, EmporiumEntry entry, StoreStation station, List<StoreClient> queue)
         {
-            Set(DayKey, station.dayCounter.ToString(CultureInfo.InvariantCulture));
-            Set(StateKey, ((int)store.storeState).ToString(CultureInfo.InvariantCulture));
-            Set(FrontCounterKey, QuickSave.HasItems(entry.frontInvinvElement)
+            Set(store, DayKey, station.dayCounter.ToString(CultureInfo.InvariantCulture));
+            Set(store, StateKey, ((int)store.storeState).ToString(CultureInfo.InvariantCulture));
+            Set(store, FrontCounterKey, QuickSave.HasItems(entry.frontInvinvElement)
                 ? store.EncodeSaveItem("save_bag", entry.frontInvinvElement, entry.frontInvWindow)
                 : "");
-            Set(QueueKey, CustomerQueue.Encode(queue));
-            Set(ReportFiledKey, store.correctReportFileToday ? "1" : "0");
-            Set(WantedVisitedKey, store.wantedPersonVisitedToday ? "1" : "0");
-            Set(WantedNameKey, store.wantedPersonVisitedName ?? "");
-            Set(WantedIdKey, store.wantedPersonVisitedId ?? "");
-            Set(CallNextKey, store.callNextWhenPossible ? "1" : "0");
+            Set(store, QueueKey, CustomerQueue.Encode(queue));
+            Set(store, ReportFiledKey, store.correctReportFileToday ? "1" : "0");
+            Set(store, WantedVisitedKey, store.wantedPersonVisitedToday ? "1" : "0");
+            Set(store, WantedNameKey, store.wantedPersonVisitedName ?? "");
+            Set(store, WantedIdKey, store.wantedPersonVisitedId ?? "");
+            Set(store, CallNextKey, store.callNextWhenPossible ? "1" : "0");
         }
 
-        internal static void Clear()
+        internal static void Clear(PlayerStore store)
         {
             foreach (string key in Keys)
-                ModHelper.RemoveModData(ModId, key);
+                store.modData?.Remove(ModId + ":" + key);
         }
 
         internal static bool Present()
@@ -89,9 +89,9 @@ namespace F5SnapshotSave
             return loaded;
         }
 
-        private static void Set(string key, string value)
+        private static void Set(PlayerStore store, string key, string value)
         {
-            ModHelper.SetModData(ModId, key, value);
+            store.ModData()[ModId + ":" + key] = value ?? "";
         }
 
         private static string Get(string key)

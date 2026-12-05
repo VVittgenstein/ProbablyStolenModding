@@ -465,10 +465,10 @@ namespace F5ForceSave
             return ReferenceEquals(check, NativeVerify);
         }
 
-        private static void Prefix(string __0, PixelElement __1, out bool __state)
+        private static void Prefix(string __0, PixelElement __1, bool __runOriginal, out bool __state)
         {
             __state = false;
-            if (__0 != "sold_save_bag" || __1 == null)
+            if (!__runOriginal || __0 != "sold_save_bag" || __1 == null)
                 return;
             var entry = EmporiumEntry.Instance;
             __state = entry != null && ReferenceEquals(__1, entry.soldElement) && PerfCoordinator.Begin(PerfCoordinator.SoldCompact);

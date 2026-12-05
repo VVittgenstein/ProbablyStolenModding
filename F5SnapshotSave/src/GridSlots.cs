@@ -9,13 +9,6 @@ namespace F5SnapshotSave
 {
     internal static class GridSlotsHook
     {
-        private static MethodBase TargetMethod() { return PerfCoordinator.TargetFor(typeof(GridSlotsHook)); }
-        [HarmonyTranspiler]
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
-        {
-            return PerfCoordinator.ReceiptTranspiler(instructions);
-        }
-
         private static readonly ConditionalWeakTable<GameGridInventory, Members> Checked = new ConditionalWeakTable<GameGridInventory, Members>();
         private static readonly ConditionalWeakTable<GameGridInventory, Members>.CreateValueCallback MakeMembers = g => new Members();
         private sealed class Members
@@ -125,13 +118,17 @@ namespace F5SnapshotSave
         }
 
         [HarmonyPriority(Priority.Last)]
-        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            var il = new List<CodeInstruction>(instructions);
+            return PerfCoordinator.Convert(original, instructions, Transform);
+        }
+
+        private static IEnumerable<CodeInstruction> Transform(List<CodeInstruction> il)
+        {
             var getter = PatchProcessor.GetOriginalInstructions(PerfCoordinator.GridGetter);
             var Items = getter.Count == 4 && getter[1].opcode == OpCodes.Ldfld ? getter[1].operand as FieldInfo : null;
             if (il.Count != 18 || Items == null || Items.DeclaringType != typeof(GameGridInventory) || Items.Name != "items" || Items.FieldType != typeof(List<GameItem>) || !Items.IsInitOnly || il.Exists(i => i.labels.Count != 0 || i.blocks.Count != 0))
-                return PerfCoordinator.ShapeMiss(il);
+                return null;
             var signature = new[]
             {
                 OpCodes.Newobj,
@@ -155,10 +152,10 @@ namespace F5SnapshotSave
             };
             for (int i = 0; i < signature.Length; i++)
                 if (il[i].opcode != signature[i])
-                    return PerfCoordinator.ShapeMiss(il);
+                    return null;
             var indexOf = typeof(List<GameItem>).GetMethod("IndexOf", new[] { typeof(GameItem) });
             if (!Equals(il[0].operand, typeof(SlotMarker).GetConstructor(Type.EmptyTypes)) || !Field(il[3], "item") || !Field(il[6], "inventory") || !Equals(il[9].operand, typeof(GameItem).GetProperty("modifiedShape").GetGetMethod()) || !Field(il[10], "itemGridShape") || !Equals(il[13].operand, PerfCoordinator.BaseGetter) || !Equals(il[15].operand, indexOf) || !Field(il[16], "index"))
-                return PerfCoordinator.ShapeMiss(il);
+                return null;
             // The game itself loads this readonly field in its childItems getter. Supply it
             // to the two independent branches while keeping the original SlotMarker and shape.
             il[13] = new CodeInstruction(OpCodes.Ldarg_0);
@@ -170,13 +167,6 @@ namespace F5SnapshotSave
 
     internal static class GridChildren
     {
-        private static MethodBase TargetMethod() { return PerfCoordinator.TargetFor(typeof(GridChildren)); }
-        [HarmonyTranspiler]
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
-        {
-            return PerfCoordinator.ReceiptTranspiler(instructions);
-        }
-
         public static List<GraphNodeStorage> Copy(IEnumerable<GraphNodeStorage> values)
         {
             var grid = values as List<GameItem>;
@@ -191,13 +181,17 @@ namespace F5SnapshotSave
             return result;
         }
 
-        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            var code = new List<CodeInstruction>(instructions);
+            return PerfCoordinator.Convert(original, instructions, Transform);
+        }
+
+        private static IEnumerable<CodeInstruction> Transform(List<CodeInstruction> code)
+        {
             var constructor = typeof(List<GraphNodeStorage>).GetConstructor(new[] { typeof(IEnumerable<GraphNodeStorage>) });
             int index = code.FindIndex(i => i.opcode == OpCodes.Newobj && Equals(i.operand, constructor));
             if (index < 0 || code.FindIndex(index + 1, i => i.opcode == OpCodes.Newobj && Equals(i.operand, constructor)) >= 0)
-                return PerfCoordinator.ShapeMiss(code);
+                return null;
             var changed = new CodeInstruction(code[index])
             {
                 opcode = OpCodes.Call,

@@ -18,11 +18,16 @@ namespace F5ForceSave
         private const string StateUnknown = "_faucetStateUnknown";
         private static bool reported;
 
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(ModHook), "FireOnGameLoadedLate")]
+        private static void BeforeLoad() { }
+
         [HarmonyPostfix]
         [HarmonyPatch(typeof(ModHook), "FireOnGameLoadedLate")]
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void AfterLoad(MethodBase __originalMethod)
+        private static void AfterLoad(MethodBase __originalMethod, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             try
             {
                 if (!ModHelper.IsModRunning(FilterId))
@@ -55,8 +60,9 @@ namespace F5ForceSave
         [HarmonyPriority(Priority.High)]
         [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.SaveGame))]
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void BeforeSave(PlayerStore __instance, MethodBase __originalMethod)
+        private static void BeforeSave(PlayerStore __instance, MethodBase __originalMethod, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             try
             {
                 if (!ModHelper.IsModRunning(FilterId) || !PlayerStore.HasInstance ||

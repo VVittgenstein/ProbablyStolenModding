@@ -102,11 +102,15 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(SavePreviewData), nameof(SavePreviewData.GenerateData))]
     internal static class QuickMarkPatch
     {
-        private static void Postfix(SavePreviewData __result)
+        private static void Prefix() { }
+        private static void Postfix(SavePreviewData __result, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             if (__result == null || !QuickHistory.Handles())
                 return;
-            __result.lastSaveDateTime = QuickSave.InProgress
+            var writing = QuickSave.Writing;
+            __result.lastSaveDateTime = writing != null && PlayerStore.HasInstance &&
+                writing.CommittedFor(PlayerStore.Instance, __result.slotId) && QuickSave.AcceptSlot(writing.RequestedSlot, __result.slotId)
                 ? QuickMark.Apply(__result.lastSaveDateTime)
                 : QuickMark.Avoid(__result.lastSaveDateTime);
         }
@@ -122,8 +126,10 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(SaveFiles), "BuildPreviewFromStore")]
     internal static class RebuiltPreviewPatch
     {
-        private static void Postfix(SavePreviewData __result)
+        private static void Prefix() { }
+        private static void Postfix(SavePreviewData __result, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             if (__result == null || !QuickHistory.Handles())
                 return;
             __result.lastSaveDateTime = QuickMark.WholeSeconds(__result.lastSaveDateTime);

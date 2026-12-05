@@ -5,7 +5,7 @@ using System.Reflection;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5SnapshotSave")]
-[assembly: System.Reflection.AssemblyVersion("0.8.4.0")]
+[assembly: System.Reflection.AssemblyVersion("0.8.5.0")]
 
 namespace F5SnapshotSave
 {
@@ -260,6 +260,8 @@ namespace F5SnapshotSave
         private const string Owner = "mod.F5SnapshotSave.coexist";
         private static readonly List<UnityEngine.Behaviour> disabled = new List<UnityEngine.Behaviour>();
         private static Harmony harmony;
+        private static MethodInfo loadTarget;
+        private static readonly MethodInfo guard = new Func<bool, bool>(SkipOtherLoad).Method;
         private static LoadedMod peer;
         private static float nextDiscovery;
 
@@ -277,6 +279,11 @@ namespace F5SnapshotSave
         internal static void Check()
         {
             if (OtherRunning && peer != null && peer.IsEnabled) return;
+            if (harmony != null || disabled.Count != 0)
+            {
+                Release();
+                if (harmony != null || disabled.Count != 0) return;
+            }
             Checked = true;
             try
             {
@@ -287,7 +294,9 @@ namespace F5SnapshotSave
                 MethodInfo onLoaded = extras != null ? extras.GetMethod("OnGameLoaded", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public) : null;
                 if (listener == null || onLoaded == null) throw new InvalidOperationException("ordinary F5 listener or load handler is missing");
                 harmony = new Harmony(Owner);
-                harmony.Patch(onLoaded, prefix: new HarmonyMethod(typeof(Coexist).GetMethod(nameof(SkipOtherLoad), BindingFlags.Static | BindingFlags.NonPublic)));
+                loadTarget = onLoaded;
+                harmony.Patch(loadTarget, prefix: new HarmonyMethod(guard));
+                if (!Registered()) throw new InvalidOperationException("ordinary F5 load guard did not register");
                 foreach (var obj in UnityEngine.Object.FindObjectsOfType(listener))
                 {
                     var behaviour = obj as UnityEngine.Behaviour;
@@ -308,22 +317,40 @@ namespace F5SnapshotSave
             }
         }
 
+        private static bool Registered()
+        {
+            var patches = Harmony.GetPatchInfo(loadTarget);
+            return patches != null && System.Linq.Enumerable.Any(patches.Prefixes, p => p.owner == Owner && p.PatchMethod == guard);
+        }
+
         internal static void Release()
         {
-            try { if (harmony != null) harmony.UnpatchAll(Owner); }
-            finally
+            Failed = true;
+            if (harmony != null)
             {
-                foreach (var behaviour in disabled)
+                try
                 {
-                    try { if (behaviour != null) behaviour.enabled = true; }
-                    catch (Exception e) { UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "restoring the ordinary F5 listener failed: " + e.Message); }
+                    var patches = Harmony.GetPatchInfo(loadTarget);
+                    if (Registered() && !System.Linq.Enumerable.Any(patches.Prefixes, p => p.owner != Owner && p.PatchMethod == guard))
+                        harmony.Unpatch(loadTarget, guard);
+                    if (!Registered()) { harmony = null; loadTarget = null; }
                 }
-                disabled.Clear();
-                harmony = null;
-                peer = null;
-                Checked = OtherRunning = Failed = NoticePending = false;
-                nextDiscovery = 0;
+                catch (Exception e) { UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "removing the ordinary F5 load guard failed: " + e.Message); }
             }
+            for (int i = disabled.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    var behaviour = disabled[i];
+                    if (behaviour != null) behaviour.enabled = true;
+                    disabled.RemoveAt(i);
+                }
+                catch (Exception e) { UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "restoring the ordinary F5 listener failed: " + e.Message); }
+            }
+            peer = null;
+            OtherRunning = NoticePending = false;
+            Checked = Failed = harmony != null || disabled.Count != 0;
+            nextDiscovery = 0;
         }
 
         internal static void RestoreListenerIfDetached()
@@ -333,8 +360,9 @@ namespace F5SnapshotSave
             F5SnapshotSaveMod.DetachedServices();
         }
 
-        private static bool SkipOtherLoad()
+        private static bool SkipOtherLoad(bool __runOriginal)
         {
+            if (!__runOriginal) return false;
             if (!ModHelper.IsModRunning(F5SnapshotSaveMod.ModId))
             {
                 RestoreListenerIfDetached();
@@ -351,8 +379,11 @@ namespace F5SnapshotSave
     // The save before sleeping (SleepSave, T-031) is the same save, made when "End the Day" is clicked.
     internal static class QuickSave
     {
-        internal static bool InProgress;
-        internal static bool SlotWritten;
+        [ThreadStatic] internal static SlotCommit Writing;
+        internal static bool InProgress { get { return Writing != null; } }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool AcceptSlot(int currentSlot, int writtenSlot) { return currentSlot == writtenSlot; }
 
         internal static void TrySave()
         {
@@ -449,34 +480,37 @@ namespace F5SnapshotSave
             if (store.storeClientManager != null && store.storeClientManager.clientStack != null)
                 queue.AddRange(store.storeClientManager.clientStack);
 
-            InProgress = true;
-            SlotWritten = false;
+            var previous = new SlotKeys(store, Legacy.ModId, Legacy.Keys);
+            previous.Capture(Snapshot.ModId, Snapshot.Keys);
+            bool accepted = false;
+            var write = Writing = new SlotCommit(store);
             try
             {
                 Legacy.Write(store, entry, station, queue);
-                Snapshot.WriteKeys(cap, station.dayCounter, store.storeState);
+                Snapshot.WriteKeys(store, cap, station.dayCounter, store.storeState);
                 store.SaveGame();
+                accepted = write.Confirmed && AcceptSlot(store.saveSlotId, write.Slot);
             }
             catch (Exception e)
             {
-                SlotWritten = false;
+                write.Failed = true;
                 UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "SaveGame threw: " + e);
             }
             finally
             {
-                InProgress = false;
-                Legacy.Clear();
-                Snapshot.ClearKeys();
+                Writing = null;
+                if (accepted) previous.Clear();
+                else previous.Restore();
             }
 
+            if (!accepted)
+                return beforeSleep ? Text.SleepFailed() : Text.Failed();
             UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "snapshot: " + cap.Objects + " objects, " + cap.Graph.Length + " characters"
                 + (withCounter ? ", customer at the counter '" + store.currentClientInstance.GetClientBlueprint().identifier + "', conversation " + cap.DialogState : "")
                 + (cap.Excluded > 0 ? ", " + cap.Excluded + " waiting customer(s) left out" : ""));
-            if (!SlotWritten)
-                return beforeSleep ? Text.SleepFailed() : Text.Failed();
             saved = true;
             mods = outcome.Mods;
-            QuickHistory.RecordLatest(store.saveSlotId, SaveDetails.Make(store, station, cap.Waiting));
+            QuickHistory.RecordLatest(write.Slot, SaveDetails.Make(store, station, cap.Waiting));
             string regenerated = cap.Excluded > 0 ? Text.SavedRegenerated(cap.Excluded) : "";
             if (beforeSleep)
                 return Text.SleepSaved(station.dayCounter, store.storeState, DateTime.Now, regenerated);
@@ -653,15 +687,15 @@ namespace F5SnapshotSave
             if (!Legacy.Present())
             {
                 if (snapshotPresent)
-                    Snapshot.ClearKeys();
+                    Snapshot.ClearKeys(store);
                 return;
             }
 
             Legacy.Loaded legacy = Legacy.Apply(store, entry, station);
-            Legacy.Clear();
+            Legacy.Clear(store);
             if (legacy == null)
             {
-                Snapshot.ClearKeys();
+                Snapshot.ClearKeys(store);
                 return;
             }
             DateTime? markedSaveTime = MarkLoadedSave(store);
@@ -696,7 +730,7 @@ namespace F5SnapshotSave
                         batch.Notice = Text.FellBack();
                     }
                 }
-                Snapshot.ClearKeys();
+                Snapshot.ClearKeys(store);
             }
 
             if (legacy.Queue != null && legacy.Queue.Count > 0)
@@ -744,24 +778,26 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(SaveFiles), nameof(SaveFiles.RotateIntoHistory))]
     internal static class RotateIntoHistoryPatch
     {
-        private static void Prefix()
+        private static void Prefix(bool __runOriginal, out QuickHistory.RotationState __state)
         {
+            __state = default;
+            if (!__runOriginal) return;
+            __state = QuickHistory.SaveRotation();
             QuickHistory.BeginRotation(QuickSave.InProgress);
         }
 
-        private static Exception Finalizer(Exception __exception)
+        private static void Finalizer(QuickHistory.RotationState __state)
         {
-            QuickHistory.EndRotation();
-            return __exception;
+            QuickHistory.RestoreRotation(__state);
         }
     }
 
     [HarmonyPatch(typeof(SaveFiles), "TrimHistory")]
     internal static class TrimHistoryPatch
     {
-        private static void Prefix(List<SaveHistoryEntry> history, ref int keepCount)
+        private static void Prefix(List<SaveHistoryEntry> history, ref int keepCount, bool __runOriginal)
         {
-            QuickHistory.Trim(history, ref keepCount);
+            if (__runOriginal) QuickHistory.Trim(history, ref keepCount);
         }
     }
 
@@ -772,15 +808,17 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(SaveFiles), "RestoreHistoryFromDisk")]
     internal static class RestoreHistoryFromDiskPatch
     {
-        private static void Prefix(int slotId)
+        private static void Prefix(int slotId, bool __runOriginal, out QuickHistory.RotationState __state)
         {
+            __state = default;
+            if (!__runOriginal) return;
+            __state = QuickHistory.SaveRotation();
             QuickHistory.BeginRestore(slotId);
         }
 
-        private static Exception Finalizer(Exception __exception)
+        private static void Finalizer(QuickHistory.RotationState __state)
         {
-            QuickHistory.EndRotation();
-            return __exception;
+            QuickHistory.RestoreRotation(__state);
         }
     }
 
@@ -789,57 +827,44 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(LoadGameUI), "Bind")]
     internal static class LoadPlatePatch
     {
-        private static void Prefix(int index, List<int> ___entries)
+        private static void Prefix(int index, List<int> ___entries, bool __runOriginal, out QuickHistory.LabelState __state)
         {
+            __state = default;
+            if (!__runOriginal) return;
+            __state = QuickHistory.SaveLabels();
             QuickHistory.BeginPlate(index, ___entries);
         }
 
-        private static Exception Finalizer(Exception __exception)
+        private static void Finalizer(QuickHistory.LabelState __state)
         {
-            QuickHistory.EndLabels();
-            return __exception;
+            QuickHistory.RestoreLabels(__state);
         }
     }
 
     [HarmonyPatch(typeof(LoadGameUI), "BuildExpanded")]
     internal static class LoadRowsPatch
     {
-        private static void Prefix(List<SaveHistoryEntry> history)
+        private static void Prefix(List<SaveHistoryEntry> history, bool __runOriginal, out QuickHistory.LabelState __state)
         {
+            __state = default;
+            if (!__runOriginal) return;
+            __state = QuickHistory.SaveLabels();
             QuickHistory.BeginRows(history);
         }
 
-        private static Exception Finalizer(Exception __exception)
+        private static void Finalizer(QuickHistory.LabelState __state)
         {
-            QuickHistory.EndLabels();
-            return __exception;
+            QuickHistory.RestoreLabels(__state);
         }
     }
 
     [HarmonyPatch(typeof(LoadGameUI), "DayAndMoney")]
     internal static class DayAndMoneyPatch
     {
-        private static void Postfix(ref string __result)
+        private static void Prefix() { }
+        private static void Postfix(ref string __result, bool __runOriginal)
         {
-            __result = QuickHistory.Label(__result);
-        }
-    }
-
-    // SaveGame logs and swallows write errors, so success is taken from WriteSlotFile completing. A save that is not
-    // an F5 save of this mod drops snapshot keys that may have been left in modData.
-    [HarmonyPatch(typeof(PlayerStore), "WriteSlotFile")]
-    internal static class WriteSlotFilePatch
-    {
-        private static void Prefix()
-        {
-            if (!Coexist.Failed && !QuickSave.InProgress && Snapshot.Present())
-                Snapshot.ClearKeys();
-        }
-
-        private static void Postfix(bool __runOriginal)
-        {
-            if (__runOriginal && QuickSave.InProgress)
-                QuickSave.SlotWritten = true;
+            if (__runOriginal) __result = QuickHistory.Label(__result);
         }
     }
 
@@ -849,27 +874,29 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.LoadGame))]
     internal static class LoadGamePatch
     {
-        internal static bool Loading;
+        [ThreadStatic] private static int depth;
+        internal static bool Loading { get { return depth != 0; } }
 
-        private static void Prefix()
+        private static void Prefix(bool __runOriginal, out int __state)
         {
-            Loading = true;
+            __state = 0;
+            if (!__runOriginal) return;
+            __state = ++depth;
             PerfCoordinator.Refresh();
         }
 
-        private static Exception Finalizer(Exception __exception)
+        private static void Finalizer(int __state)
         {
-            Loading = false;
-            return __exception;
+            if (__state != 0 && depth == __state) depth--;
         }
     }
 
     [HarmonyPatch(typeof(PlayerStore), "ShowDisplayCaseTimingTipOnce")]
     internal static class DisplayCaseTipPatch
     {
-        private static bool Prefix()
+        private static bool Prefix(bool __runOriginal)
         {
-            return !LoadGamePatch.Loading;
+            return __runOriginal && !LoadGamePatch.Loading;
         }
     }
 
@@ -879,15 +906,20 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(StartOfDayUIManager), nameof(StartOfDayUIManager.ShowMorningReport))]
     internal static class ShowMorningReportPatch
     {
-        private static bool Prefix() { return !ShutterRestore.InEntry || !ShutterRestore.SkipMorningReport || !QuickHistory.Handles(); }
+        private static bool Prefix(bool __runOriginal)
+        {
+            return __runOriginal && (!ShutterRestore.InEntry || !ShutterRestore.SkipMorningReport || !QuickHistory.Handles());
+        }
     }
 
     [HarmonyPatch(typeof(EmporiumEntry), "Start")]
     internal static class EmporiumStartPatch
     {
         [HarmonyPriority(Priority.First)]
-        private static void Prefix(EmporiumEntry __instance)
+        private static void Prefix(EmporiumEntry __instance, bool __runOriginal, out bool __state)
         {
+            __state = __runOriginal && !ShutterRestore.InEntry;
+            if (!__state) return;
             Restore.ResetPending();
             ExitSave.BeginEntry(__instance);
             PerfCoordinator.Refresh();
@@ -896,8 +928,9 @@ namespace F5SnapshotSave
         }
 
         [HarmonyPriority(Priority.Last)]
-        private static Exception Finalizer(EmporiumEntry __instance, bool __runOriginal, Exception __exception)
+        private static Exception Finalizer(EmporiumEntry __instance, bool __runOriginal, bool __state, Exception __exception)
         {
+            if (!__state) return __exception;
             ShutterRestore.InEntry = false;
             ShutterRestore.SkipMorningReport = false;
             bool success = __runOriginal && __exception == null;
@@ -911,9 +944,9 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(MetaHelper), nameof(MetaHelper.WaitAndDo))]
     internal static class WaitAndDoPatch
     {
-        private static void Prefix(float duration)
+        private static void Prefix(float duration, bool __runOriginal)
         {
-            Timers.Note(duration);
+            if (__runOriginal) Timers.Note(duration);
         }
     }
 
@@ -921,8 +954,10 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(StoreShutterButton), "Update")]
     internal static class ShutterUpdatePatch
     {
-        private static void Postfix(StoreShutterButton __instance, ref bool ___isClosed)
+        private static void Prefix() { }
+        private static void Postfix(StoreShutterButton __instance, ref bool ___isClosed, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             if (!ReferenceEquals(__instance, StoreShutterButton.Instance)) return;
             if (!Restore.AnythingPending)
                 return;

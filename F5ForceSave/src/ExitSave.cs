@@ -1,5 +1,9 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -12,7 +16,8 @@ namespace F5ForceSave
         private static int readySlot = -1;
         private static EmporiumEntry entering, menuEntry, systemEntry;
         [ThreadStatic] private static PlayerStore activeLoadStore;
-        private static IEnumerator menuIterator;
+        [ThreadStatic] private static InitialFrame initial;
+        private static readonly HashSet<IEnumerator> menuIterators = new HashSet<IEnumerator>();
         private static int requestedSlot, completedSlot = -1, menuEndFrame, systemFrame;
         private static bool enabled;
 
@@ -29,18 +34,28 @@ namespace F5ForceSave
             return entering != null && ReferenceEquals(entering, EmporiumEntry.Instance);
         }
 
-        internal static PlayerStore BeginLoad(PlayerStore store)
+        internal struct LoadFrame
         {
-            var previous = activeLoadStore;
-            activeLoadStore = EnteringCurrent() ? store : null;
-            if (previous == null && activeLoadStore != null) completedSlot = -1;
-            return previous;
+            internal bool Entered;
+            internal PlayerStore Previous;
+            internal int PreviousSlot;
         }
 
-        internal static void EndLoad(PlayerStore previous, Exception error)
+        internal static LoadFrame BeginLoad(PlayerStore store)
         {
-            activeLoadStore = previous;
-            if (error != null) Reset();
+            var frame = new LoadFrame { Entered = true, Previous = activeLoadStore, PreviousSlot = completedSlot };
+            activeLoadStore = EnteringCurrent() ? store : null;
+            if (frame.Previous == null && activeLoadStore != null) completedSlot = -1;
+            return frame;
+        }
+
+        internal static void EndLoad(LoadFrame frame, Exception error)
+        {
+            if (!frame.Entered) return;
+            activeLoadStore = frame.Previous;
+            if (error == null) return;
+            if (frame.Previous == null) Reset();
+            else completedSlot = frame.PreviousSlot;
         }
 
         internal static void Loaded()
@@ -49,6 +64,27 @@ namespace F5ForceSave
             var store = PlayerStore.Instance;
             if (ReferenceEquals(activeLoadStore, store) && requestedSlot >= 0 && store.saveSlotId == requestedSlot)
                 completedSlot = requestedSlot;
+        }
+
+        internal sealed class InitialFrame : SlotCommit
+        {
+            internal readonly InitialFrame Previous;
+            internal InitialFrame(PlayerStore store, InitialFrame previous) : base(store) { Previous = previous; }
+        }
+
+        internal static InitialFrame EnterInitial(PlayerStore store)
+        {
+            return initial = new InitialFrame(store, initial);
+        }
+
+        internal static void ObserveWrite(PlayerStore store, int slot)
+        {
+            initial?.Record(store, slot);
+        }
+
+        internal static void LeaveInitial(InitialFrame frame)
+        {
+            if (frame != null && ReferenceEquals(initial, frame)) initial = frame.Previous;
         }
 
         internal static void InitialSaved(PlayerStore store)
@@ -81,7 +117,7 @@ namespace F5ForceSave
             completedSlot = -1;
             activeLoadStore = null;
             menuEntry = systemEntry = null;
-            menuIterator = null;
+            menuIterators.Clear();
         }
 
         internal static void Disable()
@@ -125,7 +161,7 @@ namespace F5ForceSave
         internal static void ContinueInShop(EmporiumEntry entry, int frame)
         {
             if (systemFrame != frame && ReferenceEquals(systemEntry, entry)) systemEntry = null;
-            if (menuIterator == null && menuEndFrame != frame && ReferenceEquals(menuEntry, entry)) menuEntry = null;
+            if (menuIterators.Count == 0 && menuEndFrame != frame && ReferenceEquals(menuEntry, entry)) menuEntry = null;
         }
 
         private static bool RunningOrDetach()
@@ -144,15 +180,21 @@ namespace F5ForceSave
             return true;
         }
 
+        [ThreadStatic] private static Transition advancing;
+
+        internal static void EnterMenuBody(string source)
+        {
+            advancing?.EnterBody(source);
+        }
+
         internal static IEnumerator MenuTransition(IEnumerator original, string source)
         {
             return original == null ? null : new Transition(original, source);
         }
 
-        internal static void IteratorEnded(object iterator)
+        internal static void IteratorEnded(IEnumerator iterator)
         {
-            if (iterator == null || !ReferenceEquals(menuIterator, iterator)) return;
-            menuIterator = null;
+            if (!menuIterators.Remove(iterator) || menuIterators.Count != 0) return;
             menuEndFrame = Time.frameCount;
         }
 
@@ -160,29 +202,56 @@ namespace F5ForceSave
         {
             private readonly IEnumerator original;
             private readonly string source;
-            private bool started;
+            private bool started, attempted, ended, disposed;
             internal Transition(IEnumerator original, string source) { this.original = original; this.source = source; }
-            public object Current { get { return original.Current; } }
+            public object Current
+            {
+                get
+                {
+                    try { return original.Current; }
+                    catch { if (started) End(); throw; }
+                }
+            }
             public bool MoveNext()
             {
-                if (!started)
-                {
-                    started = true;
-                    if (RunningOrDetach()) AttemptSave(source, original);
-                }
+                if (ended) return false;
+                var previous = advancing;
+                advancing = this;
+                started = true;
                 try
                 {
                     bool more = original.MoveNext();
-                    if (!more) IteratorEnded(original);
+                    if (!more) End();
                     return more;
                 }
-                catch { IteratorEnded(original); throw; }
+                catch { End(); throw; }
+                finally { advancing = previous; }
             }
-            public void Reset() { original.Reset(); }
+            internal void EnterBody(string operation)
+            {
+                if (ended || attempted || source != operation) return;
+                attempted = true;
+                if (RunningOrDetach()) AttemptSave(source, this);
+            }
+            private void End()
+            {
+                if (ended) return;
+                ended = true;
+                IteratorEnded(this);
+            }
+            public void Reset()
+            {
+                if (disposed) throw new ObjectDisposedException(nameof(Transition));
+                try { original.Reset(); }
+                finally { End(); }
+                started = attempted = ended = false;
+            }
             public void Dispose()
             {
+                if (disposed) return;
+                disposed = true;
                 try { (original as IDisposable)?.Dispose(); }
-                finally { IteratorEnded(original); }
+                finally { End(); }
             }
         }
 
@@ -205,8 +274,9 @@ namespace F5ForceSave
                 {
                     if (iterator != null)
                     {
+                        if (!ReferenceEquals(menuEntry, entry)) menuIterators.Clear();
                         menuEntry = entry;
-                        menuIterator = iterator;
+                        menuIterators.Add(iterator);
                     }
                     else
                     {
@@ -240,19 +310,37 @@ namespace F5ForceSave
     internal static class ExitLoadCompleted
     {
         [HarmonyPriority(Priority.First)]
-        private static void Prefix(PlayerStore __instance, out PlayerStore __state) { __state = ExitSave.BeginLoad(__instance); }
+        private static void Prefix(PlayerStore __instance, bool __runOriginal, out ExitSave.LoadFrame __state)
+        {
+            __state = __runOriginal ? ExitSave.BeginLoad(__instance) : default;
+        }
 
         [HarmonyPriority(Priority.Last)]
-        private static void Finalizer(PlayerStore __state, Exception __exception) { ExitSave.EndLoad(__state, __exception); }
+        private static void Finalizer(ExitSave.LoadFrame __state, Exception __exception)
+        {
+            ExitSave.EndLoad(__state, __exception);
+        }
     }
+
     [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.InitialSave))]
     internal static class ExitInitialSaveCompleted
     {
-        [HarmonyPriority(Priority.Last)]
-        private static void Finalizer(PlayerStore __instance, bool __runOriginal, Exception __exception)
+        private static void Prefix(PlayerStore __instance, bool __runOriginal, out ExitSave.InitialFrame __state)
         {
-            if (__exception != null) ExitSave.Reset();
-            else if (__runOriginal) ExitSave.InitialSaved(__instance);
+            __state = __runOriginal ? ExitSave.EnterInitial(__instance) : null;
+        }
+
+        [HarmonyPriority(Priority.Last)]
+        private static void Finalizer(PlayerStore __instance, ExitSave.InitialFrame __state, bool __runOriginal, Exception __exception)
+        {
+            try
+            {
+                if (__state == null) return;
+                if (__exception == null && __runOriginal && __state.CommittedFor(__instance, __instance.saveSlotId))
+                    ExitSave.InitialSaved(__instance);
+                else if (__exception != null && __state.Previous == null) ExitSave.Reset();
+            }
+            finally { ExitSave.LeaveInitial(__state); }
         }
     }
 
@@ -261,30 +349,69 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(EscapeUIManager), "MainMenuWithAnalytics")]
     internal static class SaveOnMenuPatch
     {
-        private static void Postfix(ref IEnumerator __result) { __result = ExitSave.MenuTransition(__result, "main menu"); }
-    }
+        private static void Prefix() { }
 
-    [HarmonyPatch(typeof(EscapeUIManager), "MainMenuWithAnalytics", MethodType.Enumerator)]
-    internal static class MenuDispatchFinished
-    {
-        private static void Finalizer(object __instance, bool __result, Exception __exception)
+        [HarmonyPriority(Priority.Last)]
+        private static void Postfix(ref IEnumerator __result, bool __runOriginal)
         {
-            if (!__result || __exception != null) ExitSave.IteratorEnded(__instance);
-        }
-    }
-
-    [HarmonyPatch(typeof(EscapeUIManager), "QuitWithAnalytics", MethodType.Enumerator)]
-    internal static class QuitDispatchFinished
-    {
-        private static void Finalizer(object __instance, bool __result, Exception __exception)
-        {
-            if (!__result || __exception != null) ExitSave.IteratorEnded(__instance);
+            if (!__runOriginal) return;
+            __result = ExitSave.MenuTransition(__result, "main menu");
         }
     }
 
     [HarmonyPatch(typeof(EscapeUIManager), "QuitWithAnalytics")]
     internal static class SaveOnQuitPatch
     {
-        private static void Postfix(ref IEnumerator __result) { __result = ExitSave.MenuTransition(__result, "quit menu"); }
+        private static void Prefix() { }
+
+        [HarmonyPriority(Priority.Last)]
+        private static void Postfix(ref IEnumerator __result, bool __runOriginal)
+        {
+            if (!__runOriginal) return;
+            __result = ExitSave.MenuTransition(__result, "quit menu");
+        }
+    }
+
+    [HarmonyPatch]
+    internal static class ExitIteratorStarted
+    {
+        private static readonly List<MethodBase> targets = FindTargets();
+        private static bool Prepare() { return targets.Count != 0; }
+        private static IEnumerable<MethodBase> TargetMethods() { return targets; }
+
+        private static List<MethodBase> FindTargets()
+        {
+            var result = new List<MethodBase>();
+            foreach (var name in new[] { "MainMenuWithAnalytics", "QuitWithAnalytics" })
+            {
+                var factory = AccessTools.DeclaredMethod(typeof(EscapeUIManager), name);
+                var state = factory?.GetCustomAttribute<IteratorStateMachineAttribute>();
+                var type = state?.StateMachineType;
+                if (type == null || type.DeclaringType != typeof(EscapeUIManager) || !typeof(IEnumerator).IsAssignableFrom(type)) continue;
+                var map = type.GetInterfaceMap(typeof(IEnumerator));
+                for (int i = 0; i < map.InterfaceMethods.Length; i++)
+                    if (map.InterfaceMethods[i].Name == nameof(IEnumerator.MoveNext)) result.Add(map.TargetMethods[i]);
+            }
+            return result;
+        }
+
+        private static void MainMenuStarted() { ExitSave.EnterMenuBody("main menu"); }
+        private static void QuitStarted() { ExitSave.EnterMenuBody("quit menu"); }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            var main = new Action(EmporiumAnalytics.TrackLeaveToMainMenu).Method;
+            var quit = new Action(EmporiumAnalytics.TrackGameExit).Method;
+            int index = code.FindIndex(op => op.Calls(main) || op.Calls(quit));
+            if (index < 0 || code[index].blocks.Count != 0 ||
+                index != code.FindLastIndex(op => op.Calls(main) || op.Calls(quit))) return code;
+            // Both native iterators reach this call before they can yield or tear down the shop.
+            var start = new CodeInstruction(OpCodes.Call, code[index].Calls(main)
+                ? new Action(MainMenuStarted).Method : new Action(QuitStarted).Method);
+            start.MoveLabelsFrom(code[index]);
+            code.Insert(index, start);
+            return code;
+        }
     }
 }

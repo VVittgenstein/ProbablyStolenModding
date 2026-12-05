@@ -25,7 +25,7 @@ namespace F5ForceSave
         private static bool trimming;
         private static bool newQuickSave;
         private static bool latestIsAuto;
-        private static readonly Queue<DateTime> pendingLabels = new Queue<DateTime>();
+        private static Queue<DateTime> pendingLabels = new Queue<DateTime>();
         private static HashSet<long> labelLegacy;
         private static Dictionary<long, SaveDetails.Record> labelDetails;
 
@@ -42,18 +42,51 @@ namespace F5ForceSave
             return ModHelper.IsModRunning(F5ForceSaveMod.ModId) && !HandledByPlus();
         }
 
+        internal struct RotationState
+        {
+            internal bool Entered, Trimming, Quick, Auto;
+        }
+
+        internal static RotationState SaveRotation()
+        {
+            return new RotationState { Entered = true, Trimming = trimming, Quick = newQuickSave, Auto = latestIsAuto };
+        }
+
+        internal static void RestoreRotation(RotationState state)
+        {
+            if (!state.Entered) return;
+            trimming = state.Trimming;
+            newQuickSave = state.Quick;
+            latestIsAuto = state.Auto;
+        }
+
+        internal sealed class LabelState
+        {
+            internal Queue<DateTime> Labels;
+            internal HashSet<long> Legacy;
+            internal Dictionary<long, SaveDetails.Record> Details;
+        }
+
+        internal static LabelState SaveLabels()
+        {
+            var previous = new LabelState { Labels = pendingLabels, Legacy = labelLegacy, Details = labelDetails };
+            pendingLabels = new Queue<DateTime>();
+            return previous;
+        }
+
+        internal static void RestoreLabels(LabelState previous)
+        {
+            if (previous == null) return;
+            pendingLabels = previous.Labels;
+            labelLegacy = previous.Legacy;
+            labelDetails = previous.Details;
+        }
+
         internal static void BeginRotation(bool quick)
         {
             trimming = Handles();
             newQuickSave = quick;
             latestIsAuto = !quick;
-        }
-
-        internal static void EndRotation()
-        {
-            trimming = false;
-            newQuickSave = false;
-            latestIsAuto = false;
         }
 
         // SaveFiles.RestoreHistoryFromDisk (the game 1.0.0.12): the slot file is already in place and takes one place of

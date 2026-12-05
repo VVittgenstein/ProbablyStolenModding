@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Reflection.Emit;
 using HarmonyLib;
 
 namespace F5ForceSave
@@ -70,17 +72,29 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(EndOfDayUIManager), nameof(EndOfDayUIManager.OnEndDayButtonClick))]
     internal static class EndDayButtonPatch
     {
-        private static void Prefix()
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
-            SleepSave.BeforeNight();
+            var code = new List<CodeInstruction>(instructions);
+            var track = new Action(EmporiumAnalytics.TrackOnSleep).Method;
+            int index = code.FindIndex(op => op.Calls(track));
+            if (index < 0 || index + 2 >= code.Count || index != code.FindLastIndex(op => op.Calls(track)) ||
+                code[index].blocks.Count != 0 || code[index + 1].opcode != OpCodes.Ldarg_0 ||
+                code[index + 2].opcode != OpCodes.Ldfld || !(code[index + 2].operand is System.Reflection.FieldInfo button) ||
+                button.DeclaringType != typeof(EndOfDayUIManager) || button.Name != "endDayButton") return code;
+            var save = new CodeInstruction(OpCodes.Call, new Action(SleepSave.BeforeNight).Method);
+            save.MoveLabelsFrom(code[index]);
+            code.Insert(index, save);
+            return code;
         }
     }
 
     [HarmonyPatch(typeof(StartOfDayUIManager), nameof(StartOfDayUIManager.OpenUI))]
     internal static class MorningNoticePatch
     {
-        private static void Postfix()
+        private static void Prefix() { }
+        private static void Postfix(bool __runOriginal)
         {
+            if (!__runOriginal) return;
             SleepSave.ShowNotice();
         }
     }

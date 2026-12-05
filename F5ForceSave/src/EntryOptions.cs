@@ -20,6 +20,12 @@ namespace F5ForceSave
             }
         }
 
+        internal struct Context
+        {
+            internal bool Entered;
+            internal Frame Previous;
+        }
+
         [ThreadStatic]
         private static EmporiumOption nextEntry;
         [ThreadStatic]
@@ -46,7 +52,7 @@ namespace F5ForceSave
         {
             var previous = applying;
             applying = null;
-            bool scene = !display && ReferenceEquals(nextEntry, options);
+            bool scene = !display && options != null && ReferenceEquals(nextEntry, options);
             nextEntry = null;
             if (scene && options.optionSave)
             {
@@ -144,20 +150,17 @@ namespace F5ForceSave
 
     internal static class EntryOptionsCall
     {
-        private static MethodBase TargetMethod() { return PerfCoordinator.TargetFor(typeof(EntryOptionsCall)); }
-        [HarmonyTranspiler]
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            return PerfCoordinator.ReceiptTranspiler(instructions);
+            return PerfCoordinator.Convert(original, instructions, Transform);
         }
 
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> Transform(List<CodeInstruction> code)
         {
-            var code = instructions.ToList();
             var method = AccessTools.Method(typeof(EmporiumOption), nameof(EmporiumOption.ApplySetting), new[] { typeof(bool) });
             int index = code.FindIndex(op => op.Calls(method));
             if (index < 1 || code.Count(op => op.Calls(method)) != 1 || code[index - 1].opcode != OpCodes.Ldc_I4_0)
-                return PerfCoordinator.ShapeMiss(code);
+                return null;
             code[index] = new CodeInstruction(code[index])
             {
                 opcode = OpCodes.Call,
@@ -169,51 +172,39 @@ namespace F5ForceSave
 
     internal static class ApplyOptionsHook
     {
-        private static MethodBase TargetMethod() { return PerfCoordinator.TargetFor(typeof(ApplyOptionsHook)); }
-        [HarmonyTranspiler]
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
+        private static void Prefix(EmporiumOption __instance, bool __0, bool __runOriginal, out EntryOptions.Context __state)
         {
-            return PerfCoordinator.ReceiptTranspiler(instructions);
+            __state = default;
+            if (__runOriginal) __state = new EntryOptions.Context { Entered = true, Previous = EntryOptions.Enter(__instance, __0) };
         }
 
-        private static void Prefix(EmporiumOption __instance, bool __0, out EntryOptions.Frame __state)
+        private static void Finalizer(EntryOptions.Context __state)
         {
-            __state = EntryOptions.Enter(__instance, __0);
+            if (__state.Entered) EntryOptions.Leave(__state.Previous);
         }
 
-        private static void Finalizer(EntryOptions.Frame __state)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator, MethodBase original)
         {
-            EntryOptions.Leave(__state);
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
-        {
-            return OptionIL.Transform(instructions, generator, false);
+            return PerfCoordinator.Convert(original, instructions, input => OptionIL.Transform(input, generator, false));
         }
     }
 
     internal static class SaveBindingsHook
     {
-        private static MethodBase TargetMethod() { return PerfCoordinator.TargetFor(typeof(SaveBindingsHook)); }
-        [HarmonyTranspiler]
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
+        private static void Prefix(bool __runOriginal, out EntryOptions.Context __state)
         {
-            return PerfCoordinator.ReceiptTranspiler(instructions);
+            __state = default;
+            if (__runOriginal) __state = new EntryOptions.Context { Entered = true, Previous = EntryOptions.EnterBindings() };
         }
 
-        private static void Prefix(out EntryOptions.Frame __state)
+        private static void Finalizer(EntryOptions.Context __state)
         {
-            __state = EntryOptions.EnterBindings();
+            if (__state.Entered) EntryOptions.LeaveBindings(__state.Previous);
         }
 
-        private static void Finalizer(EntryOptions.Frame __state)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator, MethodBase original)
         {
-            EntryOptions.LeaveBindings(__state);
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
-        {
-            return OptionIL.Transform(instructions, generator, true);
+            return PerfCoordinator.Convert(original, instructions, input => OptionIL.Transform(input, generator, true));
         }
     }
 
@@ -240,7 +231,7 @@ namespace F5ForceSave
             var bind = new Action(KeyBindHelper.Save).Method;
             var matched = code.Where(c => c.opcode == OpCodes.Call && c.operand is MethodInfo m && table.ContainsKey(m)).ToArray();
             if (matched.Length != (keys ? 1 : 34) || matched.Any(c => c.blocks.Count != 0) || (!keys && code.Count(c => c.Calls(bind)) != 1))
-                return PerfCoordinator.ShapeMiss(code);
+                return null;
             var output = new List<CodeInstruction>();
             var key = il.DeclareLocal(typeof(string));
             var locals = table.Keys.ToDictionary(m => m, m => il.DeclareLocal(m.GetParameters()[1].ParameterType));

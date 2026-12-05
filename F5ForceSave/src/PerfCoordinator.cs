@@ -24,7 +24,7 @@ namespace F5ForceSave
         // hot grid calls occurring between enable callbacks and the next operation boundary.
         private static LoadedMod observedPlus;
         private static bool plusWasRunning;
-        private static bool installing, shapeMiss;
+        private static volatile bool installing;
         internal static bool Starting;
         internal static long Epoch { get; private set; }
         private static LoadedMod ownerRecord, providerRecord;
@@ -33,10 +33,8 @@ namespace F5ForceSave
         private static readonly MethodInfo Anchor = AccessTools.DeclaredMethod(typeof(PerfCoordinator), nameof(AnchorProbe));
         private static readonly MethodInfo AnchorPrefix = AccessTools.DeclaredMethod(typeof(PerfCoordinator), nameof(ProbeMounted));
         private static readonly MethodInfo LookupTarget = AccessTools.DeclaredMethod(typeof(EmporiumEntry), nameof(EmporiumEntry.GetItemFromSoldElement));
-        private static readonly MethodInfo LookupTranspiler = AccessTools.DeclaredMethod(typeof(LookupPatch), "Transpiler");
         private static readonly MethodInfo UidGetter = AccessTools.PropertyGetter(typeof(GameItem), nameof(GameItem.uniqueId));
         private static readonly MethodInfo Receipt = AccessTools.DeclaredMethod(typeof(PerfCoordinator), nameof(ReceiptTranspiler));
-        private static readonly MethodInfo LookupReceipt = AccessTools.DeclaredMethod(typeof(LookupPatch), nameof(ReceiptTranspiler));
         // Build 26525552 declares the base getter abstract. Only concrete methods have an executable wrapper.
         private static readonly MethodInfo[] ObservedGetters = BaseGetter.IsAbstract
             ? new[] { GridGetter, UidGetter } : new[] { GridGetter, BaseGetter, UidGetter };
@@ -55,7 +53,11 @@ namespace F5ForceSave
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool AnchorProbe() { return false; }
-        private static bool ProbeMounted(ref bool __result) { __result = true; return false; }
+        private static bool ProbeMounted(bool __runOriginal, ref bool __result)
+        {
+            if (__runOriginal) __result = true;
+            return false;
+        }
 
         private static Dictionary<string, object> Table()
         {
@@ -141,13 +143,14 @@ namespace F5ForceSave
         private static void Retire(Dictionary<string, object> table)
         {
             var detach = (Func<bool>)table["detach"];
+            table["blocked"] = table["residue"];
             table.Remove("owner");
             table.Remove("refresh");
             table.Remove("invalidate");
             table.Remove("healthy");
             table.Remove("detach");
-            if (!detach()) table["blocked"] = table["residue"];
             table.Remove("residue");
+            if (detach()) table.Remove("blocked");
         }
 
         private static bool ReleasePhysical()
@@ -197,7 +200,7 @@ namespace F5ForceSave
                 if (t.ContainsKey("owner") || t.ContainsKey("blocked")) return;
                 string first = Equals(previous, Role) ? Other : Role;
                 TryMount(t, first);
-                if (!t.ContainsKey("owner")) TryMount(t, first == Role ? Other : Role);
+                if (!t.ContainsKey("owner") && !t.ContainsKey("blocked")) TryMount(t, first == Role ? Other : Role);
             }
             finally { t.Remove("reconciling"); }
         }
@@ -246,8 +249,9 @@ namespace F5ForceSave
                 int mask = elected == null ? 0 : ((Func<int>)table[elected])();
                 bool gridClean = OnlyReceipt(GridGetter) && OnlyReceipt(BaseGetter);
                 bool uidClean = OnlyReceipt(UidGetter);
-                bool lookupClean = All(LookupTarget).All(p => p.owner == HarmonyId &&
-                    (p.PatchMethod == LookupTranspiler || p.PatchMethod == LookupReceipt));
+                bool lookupClean = OnlyKnownHook(LookupTarget);
+                foreach (var hook in Hooks)
+                    if (!hook.Matched) mask &= ~hook.RequiredBy;
                 if (ownerRecord != owner || providerRecord != provider || observedPlus != plus || running != plusWasRunning ||
                     elected != electedRole || effective != mask || LookupMethodClean != lookupClean || getterClean != gridClean || uidGetterClean != uidClean) Epoch++;
                 ownerRecord = owner;
@@ -308,10 +312,10 @@ namespace F5ForceSave
             foreach (var hook in Hooks)
             {
                 var installed = All(hook.Target).Where(hook.Owns).ToArray();
-                foreach (var expected in new[] { hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer, hook.Receipt })
+                foreach (var expected in new[] { hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer })
                     if (expected != null && installed.Count(p => p.PatchMethod == expected.method) != 1) return false;
             }
-            if (!AnchorProbe() || !Registered(Anchor, AnchorPrefix) ||
+            if (!AnchorProbe() || All(Anchor).Count(p => p.owner == HarmonyId && p.PatchMethod == AnchorPrefix) != 1 ||
                 !ObservedGetters.All(g => All(g).Count(p => p.owner == HarmonyId && p.PatchMethod == Receipt) == 1)) return false;
             Volatile.Write(ref inspected, revision);
             return true;
@@ -328,19 +332,21 @@ namespace F5ForceSave
         {
             internal readonly MethodInfo Target;
             internal readonly int Token, Count;
-            internal readonly HarmonyMethod Prefix, Postfix, Transpiler, Finalizer, Receipt;
+            internal readonly HarmonyMethod Prefix, Postfix, Transpiler, Finalizer;
+            internal readonly int RequiredBy;
+            internal volatile bool Matched;
             internal Hook(MethodInfo target, int token, int count, MethodInfo prefix = null, MethodInfo postfix = null,
                 MethodInfo transpiler = null, MethodInfo finalizer = null, bool lastPrefix = false, bool lastTranspiler = false,
-                Func<IEnumerable<CodeInstruction>, IEnumerable<CodeInstruction>> receipt = null)
+                int requiredBy = 0)
             {
                 Target = target;
                 Token = token;
                 Count = count;
                 Prefix = Patch(prefix, lastPrefix);
                 Postfix = Patch(postfix, false);
-                Transpiler = Patch(transpiler, lastTranspiler);
+                Transpiler = Patch(transpiler ?? Receipt, lastTranspiler);
                 Finalizer = Patch(finalizer, false);
-                Receipt = new HarmonyMethod(receipt == null ? PerfCoordinator.Receipt : receipt.Method);
+                RequiredBy = requiredBy;
             }
 
             private static HarmonyMethod Patch(MethodInfo method, bool last)
@@ -354,13 +360,8 @@ namespace F5ForceSave
             internal bool Owns(Patch p)
             {
                 return p.owner == HarmonyId && (p.PatchMethod == Prefix?.method || p.PatchMethod == Postfix?.method ||
-                    p.PatchMethod == Transpiler?.method || p.PatchMethod == Finalizer?.method || p.PatchMethod == Receipt?.method);
+                    p.PatchMethod == Transpiler?.method || p.PatchMethod == Finalizer?.method);
             }
-        }
-
-        internal static MethodBase TargetFor(Type group)
-        {
-            return Hooks.Single(h => h.Transpiler?.method.DeclaringType == group).Target;
         }
 
         private static readonly Hook[] Hooks =
@@ -376,43 +377,43 @@ namespace F5ForceSave
                 postfix: AccessTools.DeclaredMethod(typeof(DecodePatch), "Postfix"),
                 finalizer: AccessTools.DeclaredMethod(typeof(DecodePatch), "Finalizer")),
             new Hook(AccessTools.DeclaredMethod(typeof(GameItem), "ValidateShapeState"), 100675745, 75,
-                receipt: SoldIL.ReceiptTranspiler, transpiler: AccessTools.DeclaredMethod(typeof(SoldIL), "Transpiler")),
+                requiredBy: SoldLoad, transpiler: AccessTools.DeclaredMethod(typeof(SoldIL), "Transpiler")),
             new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "UncheckedAccept"), 100675169, 90,
-                receipt: AcceptPatch.ReceiptTranspiler,
+                requiredBy: SoldLoad,
                 transpiler: AccessTools.DeclaredMethod(typeof(AcceptPatch), "Transpiler")),
             new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "Expel"), 100675170, 106,
-                receipt: ExpelPatch.ReceiptTranspiler,
+                requiredBy: SoldLoad,
                 transpiler: AccessTools.DeclaredMethod(typeof(ExpelPatch), "Transpiler")),
             new Hook(AccessTools.DeclaredMethod(typeof(PlayerStore), "OnItemsSold"), 100669516, 38,
                 prefix: AccessTools.DeclaredMethod(typeof(BulkPatch), "Prefix"),
                 finalizer: AccessTools.DeclaredMethod(typeof(BulkPatch), "Finalizer")),
             new Hook(AccessTools.DeclaredMethod(typeof(SoldItem), "HandleSoldItem"), 100671276, 160,
                 prefix: AccessTools.DeclaredMethod(typeof(OpenPatch), "Prefix"),
-                receipt: OpenPatch.ReceiptTranspiler,
+                requiredBy: SoldLoad,
                 transpiler: AccessTools.DeclaredMethod(typeof(OpenPatch), "Transpiler"),
                 finalizer: AccessTools.DeclaredMethod(typeof(OpenPatch), "Finalizer"),
                 lastPrefix: true),
             new Hook(AccessTools.DeclaredMethod(typeof(EmporiumEntry), "GetItemFromSoldElement"), 100677821, 33,
-                receipt: LookupPatch.ReceiptTranspiler,
+                requiredBy: SoldLoad,
                 transpiler: AccessTools.DeclaredMethod(typeof(LookupPatch), "Transpiler")),
             new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "GetIncompleteItemInventorySlot"), 100675167, 18,
-                receipt: GridSlotsHook.ReceiptTranspiler,
+                requiredBy: GridSlots | SoldLoad,
                 transpiler: AccessTools.DeclaredMethod(typeof(GridSlotsHook), "Transpiler"),
                 lastTranspiler: true),
             new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "get_children"), 100675110, 4,
-                receipt: GridChildren.ReceiptTranspiler,
+                requiredBy: GridSlots,
                 transpiler: AccessTools.DeclaredMethod(typeof(GridChildren), "Transpiler")),
             new Hook(AccessTools.DeclaredMethod(typeof(EmporiumEntry), "Start"), 100677748, 946,
-                receipt: EntryOptionsCall.ReceiptTranspiler,
+                requiredBy: Options,
                 transpiler: AccessTools.DeclaredMethod(typeof(EntryOptionsCall), "Transpiler")),
             new Hook(AccessTools.DeclaredMethod(typeof(EmporiumOption), "ApplySetting"), 100669142, 241,
                 prefix: AccessTools.DeclaredMethod(typeof(ApplyOptionsHook), "Prefix"),
-                receipt: ApplyOptionsHook.ReceiptTranspiler,
+                requiredBy: Options,
                 transpiler: AccessTools.DeclaredMethod(typeof(ApplyOptionsHook), "Transpiler"),
                 finalizer: AccessTools.DeclaredMethod(typeof(ApplyOptionsHook), "Finalizer")),
             new Hook(AccessTools.DeclaredMethod(typeof(KeyBindHelper), "Save"), 100666631, 25,
                 prefix: AccessTools.DeclaredMethod(typeof(SaveBindingsHook), "Prefix"),
-                receipt: SaveBindingsHook.ReceiptTranspiler,
+                requiredBy: Options,
                 transpiler: AccessTools.DeclaredMethod(typeof(SaveBindingsHook), "Transpiler"),
                 finalizer: AccessTools.DeclaredMethod(typeof(SaveBindingsHook), "Finalizer")),
         };
@@ -421,12 +422,25 @@ namespace F5ForceSave
         {
             var patches = Harmony.GetPatchInfo(method);
             return patches == null ? Enumerable.Empty<Patch>() :
-                patches.Prefixes.Concat(patches.Postfixes).Concat(patches.Transpilers).Concat(patches.Finalizers).Concat(patches.InnerPrefixes).Concat(patches.InnerPostfixes);
+                patches.Prefixes.Concat(patches.Postfixes).Concat(patches.Transpilers).Concat(patches.Finalizers);
+        }
+
+        private static bool HasForeignOwner(MethodBase method)
+        {
+            var patches = Harmony.GetPatchInfo(method);
+            return patches != null && patches.Owners.Any(owner => owner != HarmonyId);
+        }
+
+        internal static bool OnlyKnownHook(MethodBase target)
+        {
+            if (HasForeignOwner(target)) return false;
+            var hook = Hooks.FirstOrDefault(h => h.Target == target);
+            return All(target).All(p => hook != null && hook.Owns(p));
         }
 
         private static bool OnlyReceipt(MethodBase method)
         {
-            return All(method).All(p => p.owner == HarmonyId && p.PatchMethod == Receipt);
+            return !HasForeignOwner(method) && All(method).All(p => p.owner == HarmonyId && p.PatchMethod == Receipt);
         }
 
         private static bool GetterStateCurrent()
@@ -440,10 +454,24 @@ namespace F5ForceSave
         internal static bool NoForeignGetter() { return GetterStateCurrent() && getterClean; }
         internal static bool NoForeignUidGetter() { return GetterStateCurrent() && uidGetterClean; }
 
-        internal static List<CodeInstruction> ShapeMiss(List<CodeInstruction> original)
+        internal static IEnumerable<CodeInstruction> Convert(MethodBase original, IEnumerable<CodeInstruction> instructions,
+            Func<List<CodeInstruction>, IEnumerable<CodeInstruction>> transform)
         {
-            if (installing) shapeMiss = true;
-            return original;
+            var hook = Hooks.Single(h => h.Target == original);
+            hook.Matched = false;
+            var input = ReceiptTranspiler(instructions).ToList();
+            var output = transform(input.Select(op => new CodeInstruction(op)).ToList());
+            if (output == null) return ShapeMiss(original, input);
+            hook.Matched = true;
+            Interlocked.Increment(ref changed);
+            return output;
+        }
+
+        private static List<CodeInstruction> ShapeMiss(MethodBase target, List<CodeInstruction> input)
+        {
+            Interlocked.Increment(ref changed);
+            UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "performance IL mismatch in " + target.DeclaringType.Name + "." + target.Name);
+            return input;
         }
 
 #if BENCHMARK
@@ -460,7 +488,7 @@ namespace F5ForceSave
                     var method = registration.PatchMethod;
                     var type = method.DeclaringType;
                     if (type == null || registration.owner != "mod." + type.Namespace) continue;
-                    var entries = new[] { hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer, hook.Receipt };
+                    var entries = new[] { hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer };
                     if (!entries.Any(p => p != null && p.method.Name == method.Name && p.method.DeclaringType.Name == type.Name)) continue;
                     if (!mounted || !hook.Owns(registration)) throw new InvalidOperationException("unexpected product hook on " + hook.Target.Name);
                     present = true;
@@ -485,51 +513,39 @@ namespace F5ForceSave
         {
             var harmony = new Harmony(HarmonyId);
             bool clean = true;
-            foreach (var hook in attempted)
-            {
-                if (hook.Target == null) continue;
-                try
-                {
-                    var owned = All(hook.Target).Where(p => p.owner == HarmonyId).ToArray();
-                    if (!owned.Any(hook.Owns)) continue;
-                    if (hook.Transpiler != null)
-                        harmony.CreateClassProcessor(hook.Transpiler.method.DeclaringType).Unpatch();
-                    else if (owned.All(hook.Owns))
-                        harmony.Unpatch(hook.Target, HarmonyPatchType.All, HarmonyId);
-                    else
-                        foreach (var patch in owned.Where(hook.Owns)) harmony.Unpatch(hook.Target, patch.PatchMethod);
-                    if (All(hook.Target).Any(hook.Owns)) clean = false;
-                }
-                catch (Exception e)
-                {
-                    clean = false;
-                    UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "removing performance hook: " + e.Message);
-                }
-            }
-            foreach (var getter in ObservedGetters)
-            {
-                try
-                {
-                    if (Registered(getter, Receipt)) harmony.Unpatch(getter, Receipt);
-                    if (Registered(getter, Receipt)) clean = false;
-                }
-                catch (Exception e)
-                {
-                    clean = false;
-                    UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "removing getter receipt: " + e.Message);
-                }
-            }
+            clean &= Remove(harmony, Anchor, p => p.PatchMethod == AnchorPrefix);
+            foreach (var hook in attempted.Reverse())
+                if (hook.Target != null) clean &= Remove(harmony, hook.Target, hook.Owns);
+            foreach (var getter in ObservedGetters.Reverse())
+                clean &= Remove(harmony, getter, p => p.PatchMethod == Receipt);
+            return clean && !HasResidual();
+        }
+
+        private static bool Remove(Harmony harmony, MethodInfo target, Func<Patch, bool> allowed)
+        {
             try
             {
-                if (Registered(Anchor, AnchorPrefix)) harmony.Unpatch(Anchor, AnchorPrefix);
-                if (Registered(Anchor, AnchorPrefix)) clean = false;
+                // Each removal rebuilds the wrapper. Remove consumers of prefix state before their prefix.
+                var callbacks = All(target).Reverse().Where(p => p.owner == HarmonyId && allowed(p))
+                    .Select(p => p.PatchMethod).Distinct().ToArray();
+                foreach (var callback in callbacks)
+                {
+                    var same = All(target).Where(p => p.PatchMethod == callback).ToArray();
+                    if (same.Any(p => p.owner == HarmonyId) && same.All(p => p.owner == HarmonyId))
+                        harmony.Unpatch(target, callback);
+                }
+                return !All(target).Any(p => p.owner == HarmonyId && allowed(p));
             }
             catch (Exception e)
             {
-                clean = false;
-                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "removing the ownership sentinel: " + e.Message);
+                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "removing performance hook on " + target.Name + ": " + e.Message);
+                return false;
             }
-            return clean;
+        }
+
+        private static bool RetryDetach()
+        {
+            return HasResidual() && !Detach(Hooks);
         }
 
         private static void Mount()
@@ -538,11 +554,10 @@ namespace F5ForceSave
             if (table.ContainsKey("owner") || table.ContainsKey("blocked") || installing) return;
             if (HasResidual())
             {
-                table["blocked"] = new Func<bool>(HasResidual);
+                table["blocked"] = new Func<bool>(RetryDetach);
                 return;
             }
             installing = true;
-            shapeMiss = false;
             var attempted = new List<Hook>();
             try
             {
@@ -558,27 +573,20 @@ namespace F5ForceSave
                     throw new InvalidOperationException("unsupported inventory or UID getters");
                 var harmony = new Harmony(HarmonyId);
                 foreach (var getter in ObservedGetters)
-                    harmony.CreateProcessor(getter).AddTranspiler(Receipt).Patch();
+                    harmony.Patch(getter, transpiler: new HarmonyMethod(Receipt));
                 foreach (var hook in Hooks)
                 {
                     if (All(hook.Target).Any(hook.Owns))
                     {
-                        table["blocked"] = new Func<bool>(HasResidual);
+                        table["blocked"] = new Func<bool>(RetryDetach);
                         throw new InvalidOperationException("unexpected existing performance hook on " + hook.Target.Name);
                     }
                     attempted.Add(hook);
-                    // The SDK's single-method processor has one transpiler slot. A
-                    // manually selected class batches both transpilers in one wrapper.
-                    if (hook.Transpiler != null)
-                        harmony.CreateClassProcessor(hook.Transpiler.method.DeclaringType).Patch();
-                    else
-                        harmony.CreateProcessor(hook.Target).AddPrefix(hook.Prefix).AddPostfix(hook.Postfix)
-                            .AddFinalizer(hook.Finalizer).AddTranspiler(hook.Receipt).Patch();
-                    var expected = new[] { hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer, hook.Receipt }.Where(p => p != null);
+                    harmony.Patch(hook.Target, hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer);
+                    var expected = new[] { hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer }.Where(p => p != null);
                     var actual = All(hook.Target).Where(hook.Owns).ToArray();
                     if (expected.Any(h => actual.Count(p => p.PatchMethod == h.method) != 1))
                         throw new InvalidOperationException("incomplete registration on " + hook.Target.Name);
-                    if (shapeMiss) throw new InvalidOperationException("changed IL in " + hook.Target.Name);
                 }
                 harmony.Patch(Anchor, prefix: new HarmonyMethod(AnchorPrefix));
                 if (!AllRegistered()) throw new InvalidOperationException("incomplete performance registration");
@@ -588,14 +596,14 @@ namespace F5ForceSave
                 table["invalidate"] = new Action(Invalidate);
                 table["healthy"] = new Func<bool>(AllRegistered);
                 table["detach"] = new Func<bool>(ReleasePhysical);
-                table["residue"] = new Func<bool>(HasResidual);
+                table["residue"] = new Func<bool>(RetryDetach);
                 ReadSettings();
             }
             catch (Exception e)
             {
                 effective = 0;
-                table[Role] = null;
-                if (!Detach(attempted)) table["blocked"] = new Func<bool>(HasResidual);
+                table["blocked"] = new Func<bool>(RetryDetach);
+                if (Detach(attempted)) table.Remove("blocked");
                 UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "performance hooks unavailable: " + e);
             }
             finally { installing = false; }

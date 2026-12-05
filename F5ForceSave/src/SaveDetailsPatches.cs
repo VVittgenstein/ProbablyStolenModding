@@ -107,8 +107,10 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(LoadGameUI), "Bind")]
     internal static class SaveDetailsPlatePatch
     {
-        private static void Postfix(object __0)
+        private static void Prefix() { }
+        private static void Postfix(object __0, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             try
             {
                 // Plate.info is under Body, rather than a child of Plate.root.
@@ -121,8 +123,10 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(LoadGameUI), "BuildExpanded")]
     internal static class SaveDetailsRowsPatch
     {
-        private static void Postfix(object __0, List<SaveHistoryEntry> history)
+        private static void Prefix() { }
+        private static void Postfix(object __0, List<SaveHistoryEntry> history, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             try
             {
                 var expanded = ModReflect.Get<RectTransform>(__0, "expanded");
