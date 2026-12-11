@@ -155,18 +155,21 @@ namespace F5ForceSave
                 m.GetParameters().Length == 1 && m.GetParameters()[0].ParameterType == typeof(int);
         }
 
-        private static readonly Guid WriterModule = new Guid("06448f47-5aae-4703-8922-067313de6532");
-        // In build 26525552 these calls create the slot writer and flush that same writer.
         private static bool WriterCreate(CodeInstruction op)
         {
-            return op.opcode == OpCodes.Call && op.operand is MethodInfo m &&
-                m.Module.ModuleVersionId == WriterModule && m.MetadataToken == 100663790;
+            if (op.opcode != OpCodes.Call || !(op.operand is MethodInfo method)) return false;
+            var args = method.GetParameters();
+            return method.DeclaringType == typeof(ES3Writer) && method.Name == nameof(ES3Writer.Create)
+                && method.IsStatic && method.IsPublic && !method.IsGenericMethod && method.ReturnType == typeof(ES3Writer)
+                && args.Length == 1 && args[0].ParameterType == typeof(ES3Settings);
         }
 
         private static bool WriterSave(CodeInstruction op)
         {
-            return op.opcode == OpCodes.Callvirt && op.operand is MethodInfo m &&
-                m.Module.ModuleVersionId == WriterModule && m.MetadataToken == 100663797;
+            return op.opcode == OpCodes.Callvirt && op.operand is MethodInfo method
+                && method.DeclaringType == typeof(ES3Writer) && method.Name == nameof(ES3Writer.Save)
+                && !method.IsStatic && method.IsPublic && !method.IsGenericMethod && method.ReturnType == typeof(void)
+                && method.GetParameters().Length == 0;
         }
 
         private static void Before(List<CodeInstruction> code, int index, MethodInfo callback)

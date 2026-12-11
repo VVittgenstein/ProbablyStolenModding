@@ -114,10 +114,7 @@ namespace F5SnapshotSave
         private static FieldTable shipped;
         private static readonly Dictionary<Type, List<SnapshotField>> tupleCache = new Dictionary<Type, List<SnapshotField>>();
 
-        // The table this mod ships: the game, this mod and the kept integrations (Pen_mod_pipette, vanilla_gun_expansion)
-        // as installed when it was built. Since 0.8.0 the mods that follow the spec (GunsmithExpansion, Moneylending,
-        // KeptShotgun) are not in it; their adapters hand over their own tables. CorpPresence, an integration up to
-        // 0.7.1, is not in it either (T-029, 2026-11-12).
+        // The shipped table describes the game and this mod. Adapters supply their own fields.
         private static FieldTable Shipped
         {
             get

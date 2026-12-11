@@ -4,14 +4,7 @@ using UnityEngine;
 
 namespace F5SnapshotSave
 {
-    // 0.8.0 (T-029, plan section 5 and 3.10): the first time in a game start that the objects of a mod make an F5 save leave
-    // a waiting customer out of the snapshot or refuse the save, a window after the save notice names the mod and points
-    // to the Workshop page of this mod, where the compatibility notes are linked. A mod is named once per game start. The
-    // kept integrations (Pen_mod_pipette, vanilla_gun_expansion) count as well when the installed version differs from
-    // the field table this mod ships; they do not follow the spec. CorpPresence is no longer an integration (T-029,
-    // 2026-11-12) and is named like any other mod that does not follow the spec.
-    // The page is shown as text with a button that copies it: Application.OpenURL with an https address is the "process"
-    // capability for the game's mod scan, which this mod does not declare.
+    // Identifies mod data that could not be stored and displays the compatibility notice.
     internal static class IncompatibleNotice
     {
         internal const string WorkshopPage = "https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477";

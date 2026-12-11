@@ -5,7 +5,7 @@ using System.Reflection;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5SnapshotSave")]
-[assembly: System.Reflection.AssemblyVersion("0.8.5.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
 
 namespace F5SnapshotSave
 {
@@ -627,6 +627,7 @@ namespace F5SnapshotSave
             PendingEntry = null;
             PendingOpenShutter = false;
             PendingShowFrontArea = false;
+            PendingSnapshot?.Stock?.Dispose();
             PendingSnapshot = null;
             PendingLegacyQueue = null;
             PendingNotice = null;
@@ -655,7 +656,11 @@ namespace F5SnapshotSave
                 bool tookOver = Coexist.NoticePending;
                 batch.Notice = tookOver ? Text.TookOver() : null;
                 ReadBatch(entry, batch);
-                if (request != pendingGeneration || !ReferenceEquals(entry, EmporiumEntry.Instance)) return;
+                if (request != pendingGeneration || !ReferenceEquals(entry, EmporiumEntry.Instance))
+                {
+                    batch.Exact?.Stock?.Dispose();
+                    return;
+                }
                 if (tookOver) Coexist.NoticePending = false;
                 PendingOpenShutter = batch.Open;
                 PendingShowFrontArea = batch.Front;
@@ -969,6 +974,7 @@ namespace F5SnapshotSave
             if (!QuickHistory.Handles() || !PlayerStore.HasInstance) return;
             bool open = Restore.PendingOpenShutter, front = Restore.PendingShowFrontArea;
             Snapshot.Restored exact = Restore.PendingSnapshot;
+            Restore.PendingSnapshot = null; // the local batch now owns the staged stock
             List<CustomerQueue.Entry> legacyQueue = Restore.PendingLegacyQueue;
             string notice = Restore.PendingNotice;
             string conflict = Restore.PendingConflict;
@@ -988,6 +994,7 @@ namespace F5SnapshotSave
                 try
                 {
                     given = Snapshot.GiveExtraBack(exact, out problem);
+                    if (given && exact.Stock != null) exact.Stock.Install(exact.Counter.GetClientBlueprint());
                 }
                 catch (Exception e)
                 {
@@ -997,6 +1004,7 @@ namespace F5SnapshotSave
                 if (!given)
                 {
                     UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "giving the extra data back failed; the snapshot is not used and the customers are re-created by identifier: " + problem);
+                    exact.Stock?.Dispose();
                     exact = null;
                     notice = Text.FellBack();
                 }
@@ -1061,6 +1069,7 @@ namespace F5SnapshotSave
                 }
                 catch (Exception e)
                 {
+                    if (counter.Stock != null) StockPageHelper.Clear();
                     UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "putting the customer at the counter back failed: " + e);
                 }
             }

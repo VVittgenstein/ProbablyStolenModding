@@ -4,7 +4,7 @@ using System.Globalization;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5ForceSave")]
-[assembly: System.Reflection.AssemblyVersion("1.9.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.9.3.0")]
 
 namespace F5ForceSave
 {
@@ -1460,9 +1460,9 @@ namespace F5ForceSave
 
         internal static string GridSlotsTooltip()
         {
-            return T("勾选时，在查询仓库格子槽位与遍历容器子项时减少多余的整表复制，降低大量物品时的卡顿与内存分配，不改变物品排列或逻辑结果。取消勾选后按游戏原版方式处理。点“{Apply}”后生效，不需要重启游戏。",
-                "When on, reduces redundant full-list copies during inventory slot lookups and container scans to cut stutters and memory allocation with many items, without changing item layout or game logic. When off, uses the game's original handling. Takes effect after \"{Apply}\", without a restart.",
-                "Если включено, уменьшает лишние копирования полных списков при поиске слотов и обходе контейнеров, снижая подтормаживания и выделение памяти при большом числе предметов без изменения расположения предметов и игровой логики. Если выключено, используется исходная обработка игры. Действует после «{Apply}», без перезапуска.").Replace("{Apply}", ApplyName()) + PlusNote();
+            return T("游戏现已直接在库存列表中查找槽位。勾选后，遍历物品较多的容器时会预先分配列表容量，减少遍历中的内存分配。取消勾选后按游戏原版方式处理。点“{Apply}”后生效，不需要重启游戏。",
+                "The game now looks up slots directly in the inventory list. When enabled, larger container scans reserve list capacity in advance to reduce allocations. When off, uses the game's original handling. Takes effect after \"{Apply}\", without a restart.",
+                "Игра теперь ищет слоты прямо в списке инвентаря. При обходе больших контейнеров эта настройка заранее выделяет память для списка и сокращает число выделений. Если выключено, используется исходная обработка игры. Действует после «{Apply}», без перезапуска.").Replace("{Apply}", ApplyName()) + PlusNote();
         }
 
         internal static string ShutterMoving()

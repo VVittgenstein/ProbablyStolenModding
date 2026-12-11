@@ -6,8 +6,8 @@ Seven complete mod build projects for [Probably Stolen](https://store.steampower
 
 | Project | Version | Function | Steam Workshop | Nexus Mods | VirusTotal |
 |---|---|---|---|---|---|
-| [F5ForceSave](F5ForceSave/) | 1.9.2 | F5 quick save / F5 存档 | [3828962908](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | [1577](https://www.nexusmods.com/probablystolen/mods/1577) | [0/67 (v1.9.2)](https://www.virustotal.com/gui/file/76a82cd4e57d46ce1ccc92436bb39be5d96b81dbbe094d2df303af6603568e17) |
-| [F5SnapshotSave](F5SnapshotSave/) | 0.8.5 | F5 quick save with more runtime state / F5 存档加强版 | [3831061477](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477) | [1578](https://www.nexusmods.com/probablystolen/mods/1578) | [0/66 (v0.8.5)](https://www.virustotal.com/gui/file/015700617c15a6265ff6fae9a76bce0b9ece274dd30640a3519dc9278104fe08) |
+| [F5ForceSave](F5ForceSave/) | 1.9.3 | F5 quick save / F5 存档 | [3828962908](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | [1577](https://www.nexusmods.com/probablystolen/mods/1577) | [0/67 (v1.9.3)](https://www.virustotal.com/gui/file/31c14c444895e8bddb437eb4f5bcd8b286b21cd98f5bfd85d8eb24b4eef10321) |
+| [F5SnapshotSave](F5SnapshotSave/) | 0.9.0 | F5 quick save with more runtime state / F5 存档加强版 | [3831061477](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477) | [1578](https://www.nexusmods.com/probablystolen/mods/1578) | [0/67 (v0.9.0)](https://www.virustotal.com/gui/file/12ec5121a2f09db2206ea862981b9cf2e3d944041aa071939a895bce9a59604f) |
 | [GunsmithExpansion](GunsmithExpansion/) | 0.8.4 | Gunsmith expansion / 枪匠拓展 | [3833272785](https://steamcommunity.com/sharedfiles/filedetails/?id=3833272785) | [1575](https://www.nexusmods.com/probablystolen/mods/1575) | [0/40 (v0.8.4)](https://www.virustotal.com/gui/file/90a95e5c659f672f5fe20d7471ef1be0a0a9a6db24129780a682ced1d48e95c1) |
 | [GunsmithExpansion2077](GunsmithExpansion2077/) | 0.7.3 | Four additional guns for Gunsmith Expansion / 枪匠拓展 2077 附加包 | [3836151420](https://steamcommunity.com/sharedfiles/filedetails/?id=3836151420) | [1576](https://www.nexusmods.com/probablystolen/mods/1576) | [0/66 (v0.7.3)](https://www.virustotal.com/gui/file/0ce79d48150f0fb91caafca75cef28e22c272c1958bf5c2a57943969f317fb99) |
 | [KeptShotgun](KeptShotgun/) | 1.2.0 | Armed robbery and intimidation / 持枪抢劫与威胁议价 | [3830273949](https://steamcommunity.com/sharedfiles/filedetails/?id=3830273949) | [1580](https://www.nexusmods.com/probablystolen/mods/1580) | [0/55 (v1.2.0)](https://www.virustotal.com/gui/file/9a96886e47ce26364ec8e3ce5e590265d9fb3a5a44dc391c482958afba662f7f) |
@@ -15,6 +15,8 @@ Seven complete mod build projects for [Probably Stolen](https://store.steampower
 | [Moneylending](Moneylending/) | 1.6.0 | Moneylending / 放贷 | [3830603988](https://steamcommunity.com/sharedfiles/filedetails/?id=3830603988) | [1579](https://www.nexusmods.com/probablystolen/mods/1579) | [0/66 (v1.6.0)](https://www.virustotal.com/gui/file/94003c18a7509a38b82c73b4cc49d2d9d2142f0937e155eab58b0afbafe58e5a) |
 
 Each VirusTotal link in the table points to the VirusTotal scan report for the corresponding published mod package (identified by its SHA-256 hash).
+
+The two F5 version numbers refer to the Steam Workshop packages. 表中两款 F5 的版本号对应 Steam 创意工坊发布包。
 
 表中各条 VirusTotal 链接分别指向对应公开发布模组包的 VirusTotal 检测报告（按发布包 SHA-256 定位）。
 

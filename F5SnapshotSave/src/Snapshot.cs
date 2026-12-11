@@ -22,8 +22,9 @@ namespace F5SnapshotSave
         private const string NegotiationKey = "snap.negotiation";
         private const string BargainOpenKey = "snap.bargainOpen";
         private const string BargainFieldsKey = "snap.bargainFields";
+        private const string StockKey = "snap.stockPages";
         private const string SpriteKey = "snap.sprite";
-        internal static readonly string[] Keys = { FormatKey, DayKey, StateKey, TimeKey, GraphKey, DialogKey, NegotiationKey, BargainOpenKey, BargainFieldsKey, SpriteKey };
+        internal static readonly string[] Keys = { FormatKey, DayKey, StateKey, TimeKey, GraphKey, DialogKey, NegotiationKey, BargainOpenKey, BargainFieldsKey, SpriteKey, StockKey };
 
         // Haggling state that BargainUIManager keeps for the customer it tracks; Refresh resets it when the tracked
         // customer is not the one at the counter.
@@ -50,6 +51,7 @@ namespace F5SnapshotSave
         internal sealed class Captured
         {
             internal string Graph;
+            internal string Stock;
             internal bool HasCounter;
             internal string DialogState = DialogNone;
             internal bool NegotiationOpen;
@@ -101,6 +103,7 @@ namespace F5SnapshotSave
             // 0.8.0: extra data of the mods that follow the spec, given back on the first shutter update (GiveExtraBack).
             internal List<ExtraValue> Extras = new List<ExtraValue>();
             internal List<StoreClient> Feedback = new List<StoreClient>();
+            internal StockPages Stock;
             internal StoreClientInstance Counter;
             internal Dialogue Dialog;
             internal GameItem StoreNegotiated;
@@ -117,6 +120,7 @@ namespace F5SnapshotSave
         // PlayerStore.modData.
         internal sealed class Stored
         {
+            internal string Stock;
             internal string Format;
             internal string Graph;
             internal string Dialog;
@@ -131,6 +135,7 @@ namespace F5SnapshotSave
             return new Stored
             {
                 Format = Get(FormatKey),
+                Stock = Get(StockKey),
                 Graph = Get(GraphKey),
                 Dialog = Get(DialogKey),
                 Negotiation = Get(NegotiationKey),
@@ -153,13 +158,14 @@ namespace F5SnapshotSave
         }
 
         // Items on the front and back counter, including items inside them.
-        private static List<GameItem> CounterItems(EmporiumEntry entry)
+        private static List<GameItem> CounterItems(EmporiumEntry entry, StockPages stock)
         {
             var result = new List<GameItem>();
             var seen = new HashSet<object>(ReferenceComparer.Instance);
             var stack = new Stack<GraphNodeStorage>();
             stack.Push(entry.frontInvinvElement);
             stack.Push(entry.backInvinvElement);
+            if (stock != null) foreach (var page in stock.Grids) stack.Push(page);
             while (stack.Count > 0)
             {
                 GraphNodeStorage cur = stack.Pop();
@@ -203,6 +209,8 @@ namespace F5SnapshotSave
             List<StoreClient> waiting = WithoutNull(manager != null ? manager.clientStack : null);
             List<StoreClient> feedback = WithoutNull(manager != null ? manager.chemicalFeedbackStack : null);
             var excluded = new HashSet<object>(ReferenceComparer.Instance);
+            StockPages stock = withCounter ? StockPages.Active(store.currentClientInstance.GetClientBlueprint()) : null;
+            string stockData = stock?.Encode();
             while (true)
             {
                 var stored = new List<StoreClient>();
@@ -212,7 +220,8 @@ namespace F5SnapshotSave
                         stored.Add(c);
                 }
                 GraphWriter w;
-                Captured cap = Write(store, entry, withCounter, dialogState, waiting, stored, feedback, excluded, adapters, out w);
+                Captured cap = Write(store, entry, withCounter, dialogState, waiting, stored, feedback, excluded, adapters, stock, out w);
+                cap.Stock = stockData;
                 if (w.Failures.Count > 0)
                 {
                     var failing = new SortedDictionary<int, WriteFailure>();
@@ -251,7 +260,7 @@ namespace F5SnapshotSave
 
                 // Read the snapshot back at once (items stored with the item encoding are not decoded here), so that a
                 // snapshot that cannot be rebuilt on this game version is never written.
-                var check = new GraphReader(SnapshotContext.Create(adapters), true);
+                var check = new GraphReader(SnapshotContext.Create(adapters, stock), true);
                 if (check.Read(cap.Graph))
                 {
                     cap.Excluded = excluded.Count;
@@ -263,14 +272,14 @@ namespace F5SnapshotSave
                 for (int i = 0; i < feedback.Count; i++)
                 {
                     string problem;
-                    if (!ReadsBackAlone(FeedbackRoot, feedback[i], adapters, outcome.Mods, out problem))
+                    if (!ReadsBackAlone(FeedbackRoot, feedback[i], adapters, stock, outcome.Mods, out problem))
                         return Refuse(outcome, Refusal.Feedback, "chemical feedback customer " + i + " '" + feedback[i].identifier + "': " + problem);
                 }
                 bool any = false;
                 foreach (StoreClient c in stored)
                 {
                     string problem;
-                    if (!ReadsBackAlone(QueueRoot, c, adapters, outcome.Mods, out problem))
+                    if (!ReadsBackAlone(QueueRoot, c, adapters, stock, outcome.Mods, out problem))
                     {
                         Exclude(excluded, waiting, c, problem);
                         any = true;
@@ -290,13 +299,14 @@ namespace F5SnapshotSave
         // several of them belongs to the first that reaches it. Up to 0.7.1 the portraits of CorpPresence visitors followed
         // as the root corpPortraits; 0.8.0 no longer supports CorpPresence (T-029).
         private static Captured Write(PlayerStore store, EmporiumEntry entry, bool withCounter, string dialogState, List<StoreClient> waiting,
-            List<StoreClient> stored, List<StoreClient> feedback, HashSet<object> excluded, AdapterSet adapters, out GraphWriter writer)
+            List<StoreClient> stored, List<StoreClient> feedback, HashSet<object> excluded, AdapterSet adapters, StockPages stock, out GraphWriter writer)
         {
             var cap = new Captured { HasCounter = withCounter, DialogState = withCounter ? dialogState : DialogNone, Waiting = waiting.Count };
-            var w = new GraphWriter(SnapshotContext.Create(adapters));
+            var w = new GraphWriter(SnapshotContext.Create(adapters, stock));
             writer = w;
             w.AddRootList(QueueRoot, stored);
             w.AddRootList(FeedbackRoot, feedback);
+            if (stock != null) w.AddRoot("stockPageCount", stock.Grids.Count);
 
             if (withCounter)
             {
@@ -325,7 +335,7 @@ namespace F5SnapshotSave
                 }
 
                 var features = new List<object>();
-                foreach (GameItem item in CounterItems(entry))
+                foreach (GameItem item in CounterItems(entry, stock))
                 {
                     features.Add(item);
                     features.Add(item.itemFeatures);
@@ -351,10 +361,10 @@ namespace F5SnapshotSave
         }
 
         // Writes one customer alone and reads it back, as the whole snapshot is read back.
-        private static bool ReadsBackAlone(string root, StoreClient client, AdapterSet adapters, List<string> mods, out string problem)
+        private static bool ReadsBackAlone(string root, StoreClient client, AdapterSet adapters, StockPages stock, List<string> mods, out string problem)
         {
             problem = null;
-            var w = new GraphWriter(SnapshotContext.Create(adapters));
+            var w = new GraphWriter(SnapshotContext.Create(adapters, stock));
             w.AddRootList(root, new List<StoreClient> { client });
             string text = w.Finish();
             if (w.Failures.Count > 0)
@@ -364,7 +374,7 @@ namespace F5SnapshotSave
                 problem = string.Join("; ", w.Errors.GetRange(0, Math.Min(5, w.Errors.Count)).ToArray());
                 return false;
             }
-            var check = new GraphReader(SnapshotContext.Create(adapters), true);
+            var check = new GraphReader(SnapshotContext.Create(adapters, stock), true);
             if (check.Read(text))
                 return true;
             foreach (Assembly a in check.FailedAssemblies)
@@ -488,6 +498,7 @@ namespace F5SnapshotSave
             Set(store, StateKey, ((int)state).ToString(CultureInfo.InvariantCulture));
             Set(store, TimeKey, DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture));
             Set(store, GraphKey, cap.Graph);
+            Set(store, StockKey, cap.Stock ?? "");
             Set(store, DialogKey, cap.DialogState);
             Set(store, NegotiationKey, cap.NegotiationOpen ? "1" : "0");
             Set(store, BargainOpenKey, cap.BargainOpen ? "1" : "0");
@@ -618,11 +629,41 @@ namespace F5SnapshotSave
                 errors.Add("unknown snapshot format " + format);
                 return null;
             }
-            var reader = new GraphReader(SnapshotContext.Create(adapters), false);
-            if (!reader.Read(stored.Graph))
+            StockPages stock = null;
+            try
             {
-                errors.AddRange(reader.Errors);
-                return null;
+                var context = SnapshotContext.Create(adapters);
+                var reader = new GraphReader(context, false);
+                // Old-build graphs fall back before the game creates any inventory or runs
+                // an item's post-load callbacks. Install restored pages only after graph validation.
+                if (!reader.Read(stored.Graph, () =>
+                {
+                    if (format != "4" || string.IsNullOrEmpty(stored.Stock)) return;
+                    stock = StockPages.Decode(stored.Stock);
+                    context.IncludeStock(stock);
+                }))
+                {
+                    errors.AddRange(reader.Errors);
+                    return null;
+                }
+                Restored result = ReadGraph(stored, reader, stock, errors);
+                if (result == null) return null;
+                result.Stock = stock;
+                stock = null;
+                return result;
+            }
+            finally { stock?.Dispose(); }
+        }
+
+        private static Restored ReadGraph(Stored stored, GraphReader reader, StockPages stock, List<string> errors)
+        {
+            if (reader.HasRoot("stockPageCount") || stock != null)
+            {
+                if (stock == null || !(reader.RootValue("stockPageCount") is int count) || count != stock.Grids.Count)
+                {
+                    errors.Add("Seller page layout does not match the saved graph.");
+                    return null;
+                }
             }
             foreach (string warning in reader.Warnings)
                 UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + warning);
@@ -641,7 +682,7 @@ namespace F5SnapshotSave
                 if (c != null)
                     r.Queue.Add(c);
             }
-            if (format == "3")
+            if (stored.Format == "3" || stored.Format == "4")
                 ReadSlots(reader, queue, r, errors);
             else
             {
@@ -656,6 +697,7 @@ namespace F5SnapshotSave
             }
             r.Extras.AddRange(reader.Extras);
             r.Counter = reader.RootValue("counter") as StoreClientInstance;
+            if (stock != null && r.Counter == null) errors.Add("Stock pages have no seller.");
             if (r.Counter != null)
             {
                 r.Dialog = reader.RootValue("dialog") as Dialogue;

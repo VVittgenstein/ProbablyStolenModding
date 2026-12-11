@@ -35,11 +35,12 @@ namespace F5SnapshotSave
             return Create(SpecAdapters.Collect());
         }
 
-        internal static SnapshotContext Create(AdapterSet adapters)
+        internal static SnapshotContext Create(AdapterSet adapters, StockPages stock = null)
         {
             var ctx = new SnapshotContext(adapters);
             ctx.AddStoreRoots();
             ctx.CollectItems();
+            if (stock != null) ctx.IncludeStock(stock);
             return ctx;
         }
 
@@ -299,6 +300,17 @@ namespace F5SnapshotSave
             Walk(entry.dossier, seen, stack);
             Walk(entry.frontInvinvElement, seen, stack);
             Walk(entry.backInvinvElement, seen, stack);
+        }
+
+        internal void IncludeStock(StockPages stock)
+        {
+            var seen = new HashSet<object>(ReferenceComparer.Instance);
+            var stack = new Stack<GraphNodeStorage>();
+            foreach (var page in stock.Grids) Walk(page, seen, stack);
+            foreach (var page in stock.Grids)
+                foreach (var item in GraphUtils.FindAllChildrenType<GameItem>(page, null, null))
+                    if (item.uniqueId == 0 || !ReferenceEquals(FindItem(item.uniqueId), item))
+                        throw new InvalidOperationException("Ambiguous seller stock item ID " + item.uniqueId);
         }
 
         private void Walk(GraphNodeStorage node, HashSet<object> seen, Stack<GraphNodeStorage> stack)

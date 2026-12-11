@@ -35,7 +35,7 @@ namespace F5ForceSave
         private static readonly MethodInfo LookupTarget = AccessTools.DeclaredMethod(typeof(EmporiumEntry), nameof(EmporiumEntry.GetItemFromSoldElement));
         private static readonly MethodInfo UidGetter = AccessTools.PropertyGetter(typeof(GameItem), nameof(GameItem.uniqueId));
         private static readonly MethodInfo Receipt = AccessTools.DeclaredMethod(typeof(PerfCoordinator), nameof(ReceiptTranspiler));
-        // Build 26525552 declares the base getter abstract. Only concrete methods have an executable wrapper.
+        // Build 27316719 declares the base getter abstract. Only concrete methods have an executable wrapper.
         private static readonly MethodInfo[] ObservedGetters = BaseGetter.IsAbstract
             ? new[] { GridGetter, UidGetter } : new[] { GridGetter, BaseGetter, UidGetter };
         internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
@@ -366,52 +366,52 @@ namespace F5ForceSave
 
         private static readonly Hook[] Hooks =
         {
-            new Hook(AccessTools.DeclaredMethod(typeof(PlayerStore), "EncodeSaveItem"), 100669384, 22,
+            new Hook(AccessTools.DeclaredMethod(typeof(PlayerStore), "EncodeSaveItem"), 100670644, 22,
                 prefix: AccessTools.DeclaredMethod(typeof(SoldEncoding), "Prefix"),
                 postfix: AccessTools.DeclaredMethod(typeof(SoldEncoding), "Postfix")),
-            new Hook(AccessTools.DeclaredMethod(typeof(PlayerStore), "DecodeSaveItem"), 100669388, 102,
+            new Hook(AccessTools.DeclaredMethod(typeof(PlayerStore), "DecodeSaveItem"), 100670651, 260,
                 prefix: AccessTools.DeclaredMethod(typeof(LoadPatch), "Prefix"),
                 finalizer: AccessTools.DeclaredMethod(typeof(LoadPatch), "Finalizer")),
-            new Hook(AccessTools.DeclaredMethod(typeof(SaveManager), "DecodeNodes"), 100678227, 13,
+            new Hook(AccessTools.DeclaredMethod(typeof(SaveManager), "DecodeNodes"), 100679666, 13,
                 prefix: AccessTools.DeclaredMethod(typeof(DecodePatch), "Prefix"),
                 postfix: AccessTools.DeclaredMethod(typeof(DecodePatch), "Postfix"),
                 finalizer: AccessTools.DeclaredMethod(typeof(DecodePatch), "Finalizer")),
-            new Hook(AccessTools.DeclaredMethod(typeof(GameItem), "ValidateShapeState"), 100675745, 75,
+            new Hook(AccessTools.DeclaredMethod(typeof(GameItem), "ValidateShapeState"), 100677126, 75,
                 requiredBy: SoldLoad, transpiler: AccessTools.DeclaredMethod(typeof(SoldIL), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "UncheckedAccept"), 100675169, 90,
+            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "UncheckedAccept"), 100676538, 90,
                 requiredBy: SoldLoad,
                 transpiler: AccessTools.DeclaredMethod(typeof(AcceptPatch), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "Expel"), 100675170, 106,
+            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "Expel"), 100676539, 106,
                 requiredBy: SoldLoad,
                 transpiler: AccessTools.DeclaredMethod(typeof(ExpelPatch), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(PlayerStore), "OnItemsSold"), 100669516, 38,
+            new Hook(AccessTools.DeclaredMethod(typeof(PlayerStore), "OnItemsSold"), 100670784, 38,
                 prefix: AccessTools.DeclaredMethod(typeof(BulkPatch), "Prefix"),
                 finalizer: AccessTools.DeclaredMethod(typeof(BulkPatch), "Finalizer")),
-            new Hook(AccessTools.DeclaredMethod(typeof(SoldItem), "HandleSoldItem"), 100671276, 160,
+            new Hook(AccessTools.DeclaredMethod(typeof(SoldItem), "HandleSoldItem"), 100672584, 160,
                 prefix: AccessTools.DeclaredMethod(typeof(OpenPatch), "Prefix"),
                 requiredBy: SoldLoad,
                 transpiler: AccessTools.DeclaredMethod(typeof(OpenPatch), "Transpiler"),
                 finalizer: AccessTools.DeclaredMethod(typeof(OpenPatch), "Finalizer"),
                 lastPrefix: true),
-            new Hook(AccessTools.DeclaredMethod(typeof(EmporiumEntry), "GetItemFromSoldElement"), 100677821, 33,
+            new Hook(AccessTools.DeclaredMethod(typeof(EmporiumEntry), "GetItemFromSoldElement"), 100679259, 33,
                 requiredBy: SoldLoad,
                 transpiler: AccessTools.DeclaredMethod(typeof(LookupPatch), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "GetIncompleteItemInventorySlot"), 100675167, 18,
-                requiredBy: GridSlots | SoldLoad,
+            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "GetIncompleteItemInventorySlot"), 100676536, 18,
+                requiredBy: SoldLoad,
                 transpiler: AccessTools.DeclaredMethod(typeof(GridSlotsHook), "Transpiler"),
                 lastTranspiler: true),
-            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "get_children"), 100675110, 4,
+            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "get_children"), 100676479, 4,
                 requiredBy: GridSlots,
                 transpiler: AccessTools.DeclaredMethod(typeof(GridChildren), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(EmporiumEntry), "Start"), 100677748, 946,
+            new Hook(AccessTools.DeclaredMethod(typeof(EmporiumEntry), "Start"), 100679183, 978,
                 requiredBy: Options,
                 transpiler: AccessTools.DeclaredMethod(typeof(EntryOptionsCall), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(EmporiumOption), "ApplySetting"), 100669142, 241,
+            new Hook(AccessTools.DeclaredMethod(typeof(EmporiumOption), "ApplySetting"), 100670366, 241,
                 prefix: AccessTools.DeclaredMethod(typeof(ApplyOptionsHook), "Prefix"),
                 requiredBy: Options,
                 transpiler: AccessTools.DeclaredMethod(typeof(ApplyOptionsHook), "Transpiler"),
                 finalizer: AccessTools.DeclaredMethod(typeof(ApplyOptionsHook), "Finalizer")),
-            new Hook(AccessTools.DeclaredMethod(typeof(KeyBindHelper), "Save"), 100666631, 25,
+            new Hook(AccessTools.DeclaredMethod(typeof(KeyBindHelper), "Save"), 100667179, 25,
                 prefix: AccessTools.DeclaredMethod(typeof(SaveBindingsHook), "Prefix"),
                 requiredBy: Options,
                 transpiler: AccessTools.DeclaredMethod(typeof(SaveBindingsHook), "Transpiler"),
@@ -561,15 +561,15 @@ namespace F5ForceSave
             var attempted = new List<Hook>();
             try
             {
-                // Exact module and per-method identity plus decoded IL shape for Steam build 26525552.
-                var module = new Guid("911508a6-e0eb-4cc0-91e8-e14b16ea28d7");
+                // Exact module and per-method identity plus decoded IL shape for Steam build 27316719.
+                var module = new Guid("9b338c6b-82bc-46db-a458-3c72e76e2590");
                 foreach (var hook in Hooks)
                     if (hook.Target == null || hook.Target.Module.ModuleVersionId != module ||
                         hook.Target.MetadataToken != hook.Token || PatchProcessor.GetOriginalInstructions(hook.Target).Count != hook.Count)
                         throw new InvalidOperationException("unsupported game IL for " + hook.Token.ToString());
-                if (GridGetter.Module.ModuleVersionId != module || GridGetter.MetadataToken != 100675111 ||
-                    BaseGetter.MetadataToken != 100675271 || !BaseGetter.IsAbstract ||
-                    UidGetter.MetadataToken != 100675607 || PatchProcessor.GetOriginalInstructions(UidGetter).Count != 3)
+                if (GridGetter.Module.ModuleVersionId != module || GridGetter.MetadataToken != 100676480 ||
+                    BaseGetter.MetadataToken != 100676646 || !BaseGetter.IsAbstract ||
+                    UidGetter.MetadataToken != 100676982 || PatchProcessor.GetOriginalInstructions(UidGetter).Count != 3)
                     throw new InvalidOperationException("unsupported inventory or UID getters");
                 var harmony = new Harmony(HarmonyId);
                 foreach (var getter in ObservedGetters)

@@ -83,24 +83,6 @@ namespace F5ForceSave
             return Checked.GetValue(grid, MakeMembers).SupportsLiveSearch(list);
         }
 
-        public static bool CanReadLive(GameGridInventory grid, List<GameItem> list, GameItem target)
-        {
-            if (!PerfCoordinator.Enabled(PerfCoordinator.GridSlots) || grid.GetType() != typeof(GameGridInventory) || list == null || list.GetType() != typeof(List<GameItem>))
-                return false;
-            if (target == null || (target.GetType() != typeof(GameItemElement) && target.GetType() != typeof(GameCharacterItem)))
-                return false;
-            try
-            {
-                if (!PerfCoordinator.NoForeignGetter())
-                    return false;
-                return Checked.GetValue(grid, MakeMembers).SupportsLiveSearch(list);
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
-
         private static bool Field(CodeInstruction code, string name)
         {
             var f = code.operand as FieldInfo;
@@ -110,11 +92,7 @@ namespace F5ForceSave
         internal static int Index(GameGridInventory grid, List<GameItem> items, GameItem item)
         {
             int index;
-            if (SoldRuntime.TrySlot(grid, items, item, out index)) return index;
-            if (SoldRuntime.Active != null && SoldRuntime.Active.Revoked) return grid.childItems.IndexOf(item);
-            if (CanReadLive(grid, items, item))
-                return items.IndexOf(item);
-            return grid.childItems.IndexOf(item);
+            return SoldRuntime.TrySlot(grid, items, item, out index) ? index : items.IndexOf(item);
         }
 
         [HarmonyPriority(Priority.Last)]
@@ -144,7 +122,7 @@ namespace F5ForceSave
                 OpCodes.Stfld,
                 OpCodes.Dup,
                 OpCodes.Ldarg_0,
-                OpCodes.Callvirt,
+                OpCodes.Ldfld,
                 OpCodes.Ldarg_1,
                 OpCodes.Callvirt,
                 OpCodes.Stfld,
@@ -154,12 +132,11 @@ namespace F5ForceSave
                 if (il[i].opcode != signature[i])
                     return null;
             var indexOf = typeof(List<GameItem>).GetMethod("IndexOf", new[] { typeof(GameItem) });
-            if (!Equals(il[0].operand, typeof(SlotMarker).GetConstructor(Type.EmptyTypes)) || !Field(il[3], "item") || !Field(il[6], "inventory") || !Equals(il[9].operand, typeof(GameItem).GetProperty("modifiedShape").GetGetMethod()) || !Field(il[10], "itemGridShape") || !Equals(il[13].operand, PerfCoordinator.BaseGetter) || !Equals(il[15].operand, indexOf) || !Field(il[16], "index"))
+            if (!Equals(il[0].operand, typeof(SlotMarker).GetConstructor(Type.EmptyTypes)) || !Field(il[3], "item") || !Field(il[6], "inventory") || !Equals(il[9].operand, typeof(GameItem).GetProperty("modifiedShape").GetGetMethod()) || !Field(il[10], "itemGridShape") || !Equals(il[13].operand, Items) || !Equals(il[15].operand, indexOf) || !Field(il[16], "index"))
                 return null;
-            // The game itself loads this readonly field in its childItems getter. Supply it
-            // to the two independent branches while keeping the original SlotMarker and shape.
-            il[13] = new CodeInstruction(OpCodes.Ldarg_0);
-            il.Insert(14, new CodeInstruction(OpCodes.Ldfld, Items));
+            // Native slot lookup already searches items directly. Only the sold inventory
+            // needs an extra receiver to use its per-operation index.
+            il.Insert(13, new CodeInstruction(OpCodes.Ldarg_0));
             il[16] = new CodeInstruction(OpCodes.Call, new Func<GameGridInventory, List<GameItem>, GameItem, int>(Index).Method);
             return il;
         }

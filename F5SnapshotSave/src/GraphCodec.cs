@@ -54,14 +54,14 @@ namespace F5SnapshotSave
         internal const string Magic = "F5SnapshotSave";
         // 0.8.0: format 3 adds the root queueSlots (Snapshot), key references (Y) and extra data (E). Formats 1 and 2 are
         // still read; 0.7.1 and older read only 1 and 2, so they use the F5ForceSave-format queue for a format 3 save.
-        internal const int Format = 3;
+        internal const int Format = 4;
         internal const BindingFlags DeclaredInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         internal const BindingFlags DeclaredStatic = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         internal const BindingFlags DeclaredMethods = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
         internal static bool Accepts(string format)
         {
-            return format == "1" || format == "2" || format == "3";
+            return format == "1" || format == "2" || format == "3" || format == "4";
         }
 
         internal static string Escape(string s)
@@ -920,7 +920,7 @@ namespace F5SnapshotSave
             this.dryRun = dryRun;
         }
 
-        internal bool Read(string text)
+        internal bool Read(string text, Action prepareItems = null)
         {
             try
             {
@@ -935,6 +935,7 @@ namespace F5SnapshotSave
                 ResolveTables();
                 if (Errors.Count > 0)
                     return false;
+                prepareItems?.Invoke();
                 CreateObjects();
                 if (Errors.Count > 0)
                     return false;

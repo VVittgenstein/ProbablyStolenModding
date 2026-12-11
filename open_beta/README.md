@@ -1,12 +1,12 @@
 # open_beta
 
-Everything in this repository that is made for the open_beta branch of [Probably Stolen](https://store.steampowered.com/app/4348910/Probably_Stolen/) is in this folder. It is organized like the repository root: one folder per mod, each a complete build project. Nothing here is published on the Steam Workshop. You build it yourself.
+This folder contains the earlier open_beta variant of [Probably Stolen](https://store.steampowered.com/app/4348910/Probably_Stolen/) Quick Save Plus.
 
-本仓库中为游戏 open_beta 分支准备的内容全部放在本文件夹，组织方式与仓库根目录相同：每个 Mod 一个文件夹，各为完整的构建工程。这里的内容不在创意工坊发布，由使用者自行编译。
+本目录收录 F5 存档加强版早期的 open_beta 构建工程。
 
-**Not tested on open_beta. No timely support.** Nothing in this folder has been run on any open_beta build of the game. The variant was tested only on the public build 26525552, with the schema mismatch simulated. Problems on open_beta may stay unanswered for a long time. The Workshop versions and the other folders of this repository follow the game's public branch.
+Quick Save 1.9.3 and Quick Save Plus 0.9.0 were tested on game 1.0.1.4 open_beta (build 27276218) and adapted to the public release 1.0.1.5 (build 27316719). Their published source is in [F5ForceSave](../F5ForceSave/) and [F5SnapshotSave](../F5SnapshotSave/). The earlier 0.6.0-openbeta variant below was tested on public build 26525552 with a simulated schema mismatch.
 
-**没有在 open_beta 上实测，不会得到及时的支持。** 本文件夹的内容没有在任何 open_beta 构建上运行过，变体只在正式版构建 26525552 上以模拟的字段表不一致做过测试。open_beta 上的问题可能长时间得不到处理。创意工坊版本与本仓库的其他文件夹跟随游戏的正式版分支。
+F5 存档 1.9.3 和加强版 0.9.0 曾在 1.0.1.4 测试分支（构建 27276218）上测试，随后适配游戏正式版 1.0.1.5（构建 27316719）。已发布源码在根目录的 [F5 存档](../F5ForceSave/)和 [F5 存档加强版](../F5SnapshotSave/)。下列旧版 0.6.0-openbeta 在正式版 26525552 上测试过模拟的字段表不一致情形。
 
 | Project | Version | Function |
 |---|---|---|
@@ -22,7 +22,11 @@ Everything in this repository that is made for the open_beta branch of [Probably
 | `F5SnapshotSave/build.ps1` | Compiler and field-schema generation / 编译与字段表生成 |
 | `F5SnapshotSave/tools/generate_snapshot_schema.ps1` | Snapshot field-schema generator / 快照字段表生成器 |
 
-## What the variant changes / 变体与 0.6.0 的差异
+Each released F5 project builds with its own `build.ps1 -GameDir <game directory> -OutDir <package directory>`. The Plus package generates its field table from the game and the newly built Plus DLL.
+
+在两个正式版工程各自的目录中运行 `build.ps1 -GameDir <游戏目录> -OutDir <输出目录>`。加强版按游戏 DLL 和刚生成的加强版 DLL 生成随包字段表。
+
+## What the older variant changes / 旧变体与 0.6.0 的差异
 
 Based on F5SnapshotSave 0.6.0 in the repository root. The Mods panel and the log show the version as `0.6.0-openbeta`.
 
@@ -44,7 +48,7 @@ While the schema matches the game, the variant behaves like 0.6.0. A build made 
 
 字段表与游戏一致时，变体的行为与 0.6.0 相同。按自己的游戏编译得到的字段表在游戏下次更新前是一致的；游戏更新后重新编译，快照功能即可恢复。
 
-## Build / 构建
+## Build the 0.6.0-openbeta variant / 构建旧版 0.6.0-openbeta
 
 Windows, PowerShell 7 and a .NET SDK are required (validated with .NET SDK 9.0.318 on the public game build). Run from the repository root and replace both paths with yours:
 
