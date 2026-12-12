@@ -4,7 +4,7 @@ using System.Globalization;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5ForceSave")]
-[assembly: System.Reflection.AssemblyVersion("1.9.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.9.4.0")]
 
 namespace F5ForceSave
 {
