@@ -14,8 +14,8 @@ namespace GunsmithExpansion
     //
     // Because UpdateModSprite and UpdateInnateModSprite position active spriteMods, fakeSpriteMods, innateSpriteMods
     // and innateFakeSpriteMods relative to background.rectTransform.anchoredPosition during ValidateSelectLocked, this
-    // Postfix computes the exact deltaY = expectedY - actualY (making the fix idempotent if vanilla ever corrects the
-    // sign) and applies that same deltaY to background, fakeBackground and every active sprite-modifier node.
+    // Apply the absolute local target to the base and preview. All active picture
+    // layers receive exactly the same displacement, including grid centering.
     [HarmonyPatch(typeof(GameItemElement), "ValidateSelectLocked", new[] { typeof(bool) })]
     internal static class MountedRenderFix
     {
@@ -28,8 +28,11 @@ namespace GunsmithExpansion
         {
             try
             {
+                if (__instance == null || UISettings.current == null)
+                    return;
                 int trimTop = ItemShapes.GetTrimTop(__instance);
-                if (__instance == null || (__instance.modifiedYOrigin == 0 && trimTop == 0) || UISettings.current == null)
+                Vector2Int offset = ItemShapes.GridPixelOffset(__instance);
+                if (__instance.modifiedYOrigin == 0 && trimTop == 0 && offset.x == 0 && offset.y == 0)
                     return;
 
                 TreeNodeRender bg = __instance.background;
@@ -41,24 +44,27 @@ namespace GunsmithExpansion
                     return;
 
                 Vector2 bgPos = bg.rectTransform.anchoredPosition;
-                float expectedY = (-__instance.modifiedYOrigin + trimTop) * gridSize;
+                float scale = gridSize / 16f;
+                float expectedX = offset.x == 0 ? bgPos.x : __instance.modifiedXOrigin * gridSize + offset.x * scale;
+                float expectedY = (-__instance.modifiedYOrigin + trimTop) * gridSize - offset.y * scale;
+                float deltaX = expectedX - bgPos.x;
                 float deltaY = expectedY - bgPos.y;
-                if (Mathf.Approximately(deltaY, 0f))
+                if (Mathf.Approximately(deltaX, 0f) && Mathf.Approximately(deltaY, 0f))
                     return;
 
-                bg.rectTransform.anchoredPosition = new Vector2(bgPos.x, expectedY);
+                bg.rectTransform.anchoredPosition = new Vector2(expectedX, expectedY);
 
                 TreeNodeRender fakeBg = __instance.fakeBackground;
                 if (fakeBg != null && fakeBg.rectTransform != null)
                 {
                     Vector2 fakePos = fakeBg.rectTransform.anchoredPosition;
-                    fakeBg.rectTransform.anchoredPosition = new Vector2(fakePos.x, expectedY);
+                    fakeBg.rectTransform.anchoredPosition = new Vector2(offset.x == 0 ? fakePos.x : expectedX, expectedY);
                 }
 
-                ShiftActiveNodes(___spriteMods, deltaY);
-                ShiftActiveNodes(___fakeSpriteMods, deltaY);
-                ShiftActiveNodes(___innateSpriteMods, deltaY);
-                ShiftActiveNodes(___innateFakeSpriteMods, deltaY);
+                ShiftActiveNodes(___spriteMods, deltaX, deltaY);
+                ShiftActiveNodes(___fakeSpriteMods, deltaX, deltaY);
+                ShiftActiveNodes(___innateSpriteMods, deltaX, deltaY);
+                ShiftActiveNodes(___innateFakeSpriteMods, deltaX, deltaY);
             }
             catch (Exception e)
             {
@@ -66,7 +72,7 @@ namespace GunsmithExpansion
             }
         }
 
-        private static void ShiftActiveNodes(List<TreeNodeRender> nodes, float deltaY)
+        private static void ShiftActiveNodes(List<TreeNodeRender> nodes, float deltaX, float deltaY)
         {
             if (nodes == null)
                 return;
@@ -76,7 +82,7 @@ namespace GunsmithExpansion
                 if (node == null || node.gameObject == null || !node.gameObject.activeSelf || node.rectTransform == null)
                     continue;
                 Vector2 pos = node.rectTransform.anchoredPosition;
-                node.rectTransform.anchoredPosition = new Vector2(pos.x, pos.y + deltaY);
+                node.rectTransform.anchoredPosition = new Vector2(pos.x + deltaX, pos.y + deltaY);
             }
         }
     }

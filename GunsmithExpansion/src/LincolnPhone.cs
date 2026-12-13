@@ -51,7 +51,6 @@ namespace GunsmithExpansion
             { "红点与全息", new[] { "红点与全息瞄具", "Red dot and holographic sights" } },
             { "中倍率瞄具", new[] { "中倍率瞄具", "Medium-power sights" } },
             { "远距瞄准镜", new[] { "远距瞄准镜", "Long-range scopes" } },
-            { "机械瞄具", new[] { "机械瞄具", "Iron sights" } },
             { "镜桥与底座", new[] { "镜桥与底座", "Mounts and risers" } },
             { "消音器", new[] { "消音器", "Suppressors" } },
             { "枪口装置", new[] { "枪口装置", "Muzzle devices" } },

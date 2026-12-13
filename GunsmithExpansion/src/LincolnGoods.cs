@@ -85,7 +85,7 @@ namespace GunsmithExpansion
         {
             new[]
             {
-                "gse_a056", "gse_a078", "gse_a011", "gse_a101", "gse_a010", "gse_a018", "gse_a019", "gse_a033", "gse_a040", "gse_a054",
+                "gse_a011", "gse_a101", "gse_a010", "gse_a018", "gse_a019", "gse_a033", "gse_a040", "gse_a054",
                 "gse_a052", "gse_a058", "gse_a077", "gse_a023", "gse_a048", "gse_a057", "gse_a063", "gse_a079",
                 "rds_makeshift", "laser_toy", "silencer_makeshift",
             },

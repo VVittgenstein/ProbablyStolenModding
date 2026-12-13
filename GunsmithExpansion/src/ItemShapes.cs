@@ -107,6 +107,20 @@ namespace GunsmithExpansion
             return TryGet(key, out ShapeDef def) ? def.TrimTop : 0;
         }
 
+        // Whole-pixel translation of the inventory picture (x right, y down).
+        // Keep the former origin if a saved layout had to roll back.
+        internal static Vector2Int GridPixelOffset(GameItem item)
+        {
+            if (item == null || !item.useSpriteFromMod || !IsManagedMod(item.spriteAtlasPath))
+                return default(Vector2Int);
+            string key = ResolveSpriteKey(string.IsNullOrEmpty(item.spritePath) ? item.identifier : item.spritePath);
+            if (key == null || !PixelOffsets.TryGetValue(key, out var delta))
+                return default(Vector2Int);
+            if (item.shape != null && !MatchesShape(item.shape, Table[key]))
+                return default(Vector2Int);
+            return delta;
+        }
+
         // Zero-instantiation cell bounding-box lookup for item IDs and sprite keys (e.g. LincolnGoods shelf layout).
         internal static bool TryGetSize(string idOrSprite, out int cols, out int rows)
         {

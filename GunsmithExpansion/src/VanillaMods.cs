@@ -5,8 +5,8 @@ namespace GunsmithExpansion
     // The game's nine gun mods that have no fitting limit (red dot sight, makeshift red dot sight, suppressor, Night Owl
     // suppressor, makeshift suppressor, compensator, laser sight, target acquisition device, toy laser pointer) on this
     // mod's guns (final-strategy 104; VVittgenstein 2026-11-04 00:43, on review/2026-11-04/vanilla-mods-audit.md):
-    // each fits the guns on the lists of this mod's gun mods of its kind and the game's guns as before (Fittings.GameMods),
-    // and on this mod's guns draws the pictures of the eighth redraw batch (Textures/Items/<id>_view_long_k3.png and the
+    // Fittings.GameMods lists the permitted items. The compensator is limited to its existing pistol subset.
+    // On this mod's guns the game draws the pictures of the eighth redraw batch (Textures/Items/<id>_view_long_k3.png and the
     // like, current/006 section 8) at the gun's scale step (Mounting). The directory sets an item's identifier only after
     // its creator returns, so the patches name their mod.
     internal static class VanillaMods

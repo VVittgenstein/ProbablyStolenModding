@@ -183,6 +183,10 @@ namespace GunsmithExpansion
             if (!Place(id, slot, parent, out sprite, out topLeft, out box))
                 return null;
 
+            // Inventory masks and all sprite layers use the same local origin.
+            Vector2Int shift = ItemShapes.GridPixelOffset(parent);
+            topLeft.x += shift.x;
+            topLeft.y += shift.y;
             int trimTopPx = ItemShapes.GetTrimTop(parent) * Cell;
             int gridTopY = topLeft.y - trimTopPx;
             int minCx, maxCx, minCy, maxCy;

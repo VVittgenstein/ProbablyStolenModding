@@ -76,7 +76,10 @@ try {
     Copy-Item -LiteralPath $stagedTable -Destination (Join-Path $OutDir 'Data\f5-snapshot-fields.json') -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'manifest.xml') -Destination (Join-Path $OutDir 'manifest.xml') -Force
     # Textures\Items\*.png: item pictures the game's ModLoader loads into this mod's sprites (the guns and gun mods).
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Textures') -Destination $OutDir -Recurse -Force
+    # T-073 keeps the original review inputs on disk to verify earlier layouts.
+    # Neither the two unused cards nor their mounted views ship in this version.
+    $reviewOnly = 'gse_a056.png', 'gse_a078.png', 'gse_a056_view_*.png', 'gse_a078_view_*.png'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Textures') -Destination $OutDir -Recurse -Force -Exclude $reviewOnly
     # Books\*.json: the in-game manuals (src\Manual.cs), which the game's paper book registry reads from the top level of Books\ at start-up.
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Books') -Destination $OutDir -Recurse -Force
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $OutDir "$modName.dll")).Hash
