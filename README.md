@@ -4,6 +4,30 @@ Seven complete mod build projects for [Probably Stolen](https://store.steampower
 
 本仓库包含七个 Mod 的完整构建工程：C# 源码、模组清单、构建脚本和运行所需资源。编译引用本机已安装游戏的程序集。
 
+**94,958 Steam Workshop subscriptions / 创意工坊订阅合计** · 2026-12-14 05:13 UTC
+
+Each Steam account counts once for each of the seven mods it subscribes to. 七个模组的订阅数逐项相加，同一账号订阅多个模组时分别计数。
+
+<details>
+<summary>Subscriptions by mod and Steam sources / 各模组订阅数及 Steam 来源</summary>
+
+| Steam Workshop | Current Subscribers / 当前订阅数 |
+|---|---:|
+| [F5 Quick Save / F5 存档](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | 70,150 |
+| [Mentor Notes to Manual / 导师笔记自动收进手册](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962954) | 15,274 |
+| [Gunsmith Expansion (Preview) / 枪匠拓展（预览版）](https://steamcommunity.com/sharedfiles/filedetails/?id=3833272785) | 5,194 |
+| [Moneylending / 放贷](https://steamcommunity.com/sharedfiles/filedetails/?id=3830603988) | 1,716 |
+| [F5 Quick Save Plus (Preview) / F5 存档加强版（预览版）](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477) | 1,538 |
+| [Gunsmith Expansion 2077 Add-On / 枪匠拓展 2077 Add-On](https://steamcommunity.com/sharedfiles/filedetails/?id=3836151420) | 920 |
+| [Armed Robbery & Intimidation / 持枪抢劫与威胁议价](https://steamcommunity.com/sharedfiles/filedetails/?id=3830273949) | 166 |
+| **Total / 合计** | **94,958** |
+
+</details>
+
+**Maintainer / 维护者** [VVittgenstein](https://github.com/VVittgenstein) (GitHub) · [Dwqadad123](https://steamcommunity.com/profiles/76561199674191923/myworkshopfiles/?appid=4348910) (Steam) · [Commit history / 提交记录](https://github.com/VVittgenstein/ProbablyStolenModding/commits/main/) · [Report an issue / 问题反馈](https://github.com/VVittgenstein/ProbablyStolenModding/issues)
+
+2026-12-12 · [F5 Quick Save 1.9.4 & F5 Quick Save Plus 0.9.1](https://github.com/VVittgenstein/ProbablyStolenModding/commit/7f4aef7dd3df594b4a5e5be2ac76cfd6bffb8317) · [Fixed a save loading issue with Perks: Probably Fun / 修复与《更多特质：可能是神人》同时启用时的读档问题](https://steamcommunity.com/sharedfiles/filedetails/changelog/3828962908)
+
 | Project | Version | Function | Steam Workshop | Nexus Mods | VirusTotal |
 |---|---|---|---|---|---|
 | [F5ForceSave](F5ForceSave/) | 1.9.4 | F5 quick save / F5 存档 | [3828962908](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | [1577](https://www.nexusmods.com/probablystolen/mods/1577) | [0/67 (v1.9.4)](https://www.virustotal.com/gui/file/45f4fecb6733209f2ce0192439da70c4bd5664c3095c12164beef600179b1ebc) |
@@ -23,6 +47,16 @@ The two F5 version numbers refer to the Steam Workshop packages. 表中两款 F5
 The [open_beta](open_beta/) folder holds a variant of F5SnapshotSave for the game's open_beta branch. It is not published on the Workshop, has not been tested on open_beta and gets no timely support; see its README.
 
 [open_beta](open_beta/) 文件夹存放为游戏 open_beta 分支准备的 F5SnapshotSave 变体：不上创意工坊，没有在 open_beta 上实测，不会得到及时的支持，详见其中的 README。
+
+## License / 许可证
+
+The [GNU General Public License version 3 only](LICENSE) (`GPL-3.0-only`) applies to the C# source, PowerShell scripts and XML mod manifests authored by VVittgenstein in this repository, including those under `open_beta/`.
+
+This grant excludes code contributed to the two F5 mods through [PR #1](https://github.com/VVittgenstein/ProbablyStolenModding/pull/1). It also excludes artwork, data files, documentation, Workshop page assets, the game and third-party components.
+
+本仓库中由 VVittgenstein 编写的 C# 源码、PowerShell 脚本及 XML 模组清单（含 `open_beta/` 变体）按 [GNU 通用公共许可证第 3 版](LICENSE)（仅限第 3 版，`GPL-3.0-only`）授权。
+
+授权范围不包括两个 F5 模组中来自 [PR #1](https://github.com/VVittgenstein/ProbablyStolenModding/pull/1) 的代码。美术资源、数据文件、文档、创意工坊页面素材、游戏本体及第三方组件也不在授权范围内。
 
 ## Build / 构建
 

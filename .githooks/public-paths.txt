@@ -1,5 +1,6 @@
 .githooks/public-paths.txt
 README.md
+LICENSE
 build-mods.ps1
 F5ForceSave/src/
 F5ForceSave/manifest.xml
