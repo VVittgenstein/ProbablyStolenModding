@@ -8,8 +8,8 @@ using Ue = UnityEngine;
 namespace GunsmithExpansion
 {
     // Reservation orders and appointments (final-strategy 14, 24, 26, 32). The gunsmith sign's customers (GunsmithSign; until 0.6.2, 15% of
-    // the game's gun buyers) may come to reserve one of this mod's guns: they name the gun and when they will pick it up (tomorrow, the day after
-    // or next week) and pay a 30% deposit when the store takes the order. On that day they come back by appointment
+    // the game's gun buyers) may come to reserve one of this mod's guns: they name the gun and when they will pick it up
+    // and pay a 30% deposit when the store takes the order. On that day they come back by appointment
     // (PlayerStore.QueueFuturClient, on top of the day's other customers) and pay the rest. If the day ends without the gun, the deposit goes back
     // to them and the store loses reputation with their faction.
     // From 0.7 (item 19; the numbers of GPT's reply, with Agent's change to the checks, VVittgenstein 2026-11-06, current/008 quote 37; Xiaoheihe comment B):
@@ -19,11 +19,9 @@ namespace GunsmithExpansion
     //   - Nobody reserves a gun the store has, in any condition (VVittgenstein 2026-11-06 10:08, current/008 quote 46). Two kinds of order (the same message):
     //       AnyGunPercent of them: a gun of the level of the store's highest weapon permit, for next week, plus 50% (
     //       VVittgenstein 2026-11-06 10:26, quote 47). The store may hold the gun's chip (VVittgenstein 2026-11-07 17:04, current/T-006 quote 11). With no such gun the second kind comes instead.
-    //       The others: a gun the store can make (CanMake), level 1 in 2, 3 or 7 days, level 2 in 3, 4 or 7, level 3 in 4, 5 or 7, plus 50%, 35% or 20% (Agent's proposal,
-    //       VVittgenstein 2026-11-06 16:47, quote 52; his first days were 1/3/7, 3/5/7, 5/7, quote 47). He may name any of the three days, each as likely: the days are not matched to the nights the store
-    //       needs (T-006 quote 11), and a gun is named even when the store lacks its metal ingots and has no furnace (the same quote). The middle day is what a printer with
-    //       no module that raises speed takes (24 points a night for level 1, 18 for levels 2 and 3 with the CNC module: 3, 4 and 5 nights); the first is a night less, which takes such a module or a frame
-    //       printed before; the last is a week.
+    //       The others: a gun the store can make (CanMake), level 1 in 1, 2 or 3 days, level 2 in 2, 3 or 4, level 3 in 3, 4 or 5, plus 50%, 35% or 20%, respectively.
+    //       Each of the three pickup dates is equally likely, regardless of how many nights printing takes.
+    //       The store can receive the order even if it lacks metal ingots and has no furnace (T-006 quote 11).
     //     Metal ingots, filament, gun parts and the printer's other work are not looked at. With nothing the store can make, the first kind comes instead (VVittgenstein 2026-11-07 20:06,
     //     current/T-006 quote 20; until then nobody came to reserve, and with weapon permit I only a scavenger who says "..." came, GunsmithSign.CreateCustomer).
     // Until 0.6.2 customers whose gun was repaired came back the same way after 3 to 6 days with another gun, and each
@@ -50,7 +48,7 @@ namespace GunsmithExpansion
         internal const int AnyGunPremium = 50;
         internal const int NextWeek = 7;
         // By level: the days a customer of the second kind may give; what he adds goes by the day's place in the list.
-        private static readonly int[][] MakeDays = { new[] { 2, 3, 7 }, new[] { 3, 4, 7 }, new[] { 4, 5, 7 } };
+        private static readonly int[][] MakeDays = { new[] { 1, 2, 3 }, new[] { 2, 3, 4 }, new[] { 3, 4, 5 } };
         private static readonly int[] MakePremiums = { 50, 35, 20 };
 
         internal sealed class Reservation
@@ -86,7 +84,6 @@ namespace GunsmithExpansion
             }
         }
 
-        // Tomorrow: the reservations taken before this change.
         internal static string When(int days)
         {
             return days <= 1 ? Text.Pick("明天", "tomorrow") : days == 2 ? Text.Pick("后天", "the day after tomorrow")
