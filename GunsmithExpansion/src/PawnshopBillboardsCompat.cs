@@ -38,6 +38,7 @@ namespace GunsmithExpansion
 
         private static void Prefix(int level, out Replacement __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) { __state = default; return; }
             __state = null;
             try
             {
@@ -96,6 +97,7 @@ namespace GunsmithExpansion
 
         private static void Postfix(int level, Replacement __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__state == null)
                 return;
             try
@@ -137,7 +139,10 @@ namespace GunsmithExpansion
 
             if (!ReferenceEquals(item.parentInventory, state.Inventory))
             {
-                if (!(bool)ModReflect.CallStatic(state.Manager, "MoveWhole", item, state.Inventory, placement))
+                // 1.0.65 returns BillboardMessage? (null on success). Earlier versions return bool.
+                object result = ModReflect.CallStatic(state.Manager, "MoveWhole", item, state.Inventory, placement);
+                if ((result is bool moved ? !moved : result != null) ||
+                    !ReferenceEquals(item.parentInventory, state.Inventory) || !state.Records.Contains(item.uniqueId))
                     throw new InvalidOperationException("The wall storage did not accept the replacement certificate.");
                 ModReflect.CallStatic(state.Manager, "UpdateLighting", item, brightness, lastBrightness);
             }

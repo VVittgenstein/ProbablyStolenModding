@@ -24,17 +24,17 @@ namespace GunsmithExpansion
     // tier two shotguns by reliability; the revolutionaries need the third permit too (VVittgenstein 2026-11-06, current/008 quote 35,
     // item 82; until then a store with permit I got their order for tier three guns, quote 31 A) and revolution reputation
     // 30 or more and buy tier three
-    // intermediate rifles, full-power rifles and machine guns by firepower, contraband allowed; the bar is 125% of the
-    // 75th percentile of the classes' base stat; the unit price is 125% of the classes' average value; an offer comes
-    // with a 30% chance each night once allowed (60% for the revolutionaries during their mobilization), and not
+    // intermediate rifles, full-power rifles and machine guns by firepower, contraband allowed. New contracts use the T-072 terms.
+    // An offer comes with a 30% chance each night once allowed (60% for the revolutionaries during their mobilization), and not
     // before 7 nights after the last contract or a declined offer; reputation +3 per full batch, -5 for a called off
-    // contract. The special tier: one of the revolutionaries' offers in four, the unit price by the same rule (2020).
+    // contract. The special tier: one of the revolutionaries' offers in four, at 2110 each.
     // Its bar and size are VVittgenstein's: firepower 95 (2026-11-04 16:59, final-strategy 129), which all five special guns reach
     // in good condition; 1 or 2 guns, one gun due after 3 days, two guns after 3 and 7 days (2026-11-04, final-strategy 131); the Agent's choice is even odds between the two.
     internal static class Contracts
     {
         internal const string OfferPrefix = "gseContractOffer";
         internal const string CourierPrefix = "gseContractCourier";
+        internal static Action<Contract> OnContractCompleted = null;
         internal static readonly int[] BatchNights = { 3, 7 };
         internal const int OfferChancePercent = 30;
         internal const int WaitNights = 7;
@@ -54,8 +54,9 @@ namespace GunsmithExpansion
             internal int Weight = 1;
             // guns in the contract, one of these; null follows the workshop reputation (Workshop.ContractSize)
             internal int[] Sizes;
-            // the stat's bar set by VVittgenstein; 0 computes it from the classes' guns (Bar)
+            // T-072 terms for new offers. Legacy contracts read both values from modData.
             internal int FixedBar;
+            internal int FixedPrice;
         }
 
         internal sealed class Kind
@@ -72,16 +73,20 @@ namespace GunsmithExpansion
             new Kind
             {
                 Key = "Sec", Faction = "FACTION_SECURITY", Stat = "GUN_CURRENT_RELIABILITY_TAG", Legal = true,
-                Options = new[] { new Option { Tier = "三档", Classes = new[] { "中间威力步枪" } }, new Option { Tier = "二档", Classes = new[] { "霰弹枪" } } },
+                Options = new[]
+                {
+                    new Option { Tier = "三档", Classes = new[] { "中间威力步枪" }, FixedBar = 100, FixedPrice = 930 },
+                    new Option { Tier = "二档", Classes = new[] { "霰弹枪" }, FixedBar = 94, FixedPrice = 720 },
+                },
             },
             new Kind
             {
                 Key = "Rev", Faction = "FACTION_REVOLUTION", Stat = "GUN_CURRENT_FIREPOWER_TAG", Legal = false,
                 Options = new[]
                 {
-                    new Option { Tier = "三档", Classes = new[] { "中间威力步枪", "全威力步枪", "机枪" }, Weight = 3 },
+                    new Option { Tier = "三档", Classes = new[] { "中间威力步枪", "全威力步枪", "机枪" }, Weight = 3, FixedBar = 102, FixedPrice = 950 },
                     // firepower 95: VVittgenstein 2026-11-04 16:59 (final-strategy 129)
-                    new Option { Tier = "特殊", Classes = new[] { "反器材步枪", "榴弹发射器", "重机枪" }, Weight = 1, Sizes = new[] { 1, 2 }, FixedBar = 95 },
+                    new Option { Tier = "特殊", Classes = new[] { "反器材步枪", "榴弹发射器", "重机枪" }, Weight = 1, Sizes = new[] { 1, 2 }, FixedBar = 95, FixedPrice = 2110 },
                 },
             },
         };
@@ -228,7 +233,7 @@ namespace GunsmithExpansion
             int n = option.Sizes != null ? option.Sizes[rng.Next(option.Sizes.Length)] : Workshop.ContractSize();
             var c = new Contract { Kind = k.Key, Tier = option.Tier, Classes = option.Classes, Legal = k.Legal, Stat = k.Stat };
             c.Bar = option.FixedBar > 0 ? option.FixedBar : Bar(option.Tier, option.Classes, k.Stat);
-            c.Price = Price(option.Tier, option.Classes);
+            c.Price = option.FixedPrice > 0 ? option.FixedPrice : Price(option.Tier, option.Classes);
             c.Size[0] = (n + 1) / 2;
             c.Size[1] = n - c.Size[0];
             c.Nights[0] = BatchNights[0];
@@ -374,7 +379,7 @@ namespace GunsmithExpansion
             couriers.Add(order, courier);
         }
 
-        // Before GunOrderData.OnOrderAccepted pays the gun.
+        // Once for each paid courier delivery.
         internal static void OnOrderAccepted(GunOrderData order)
         {
             Courier cr;
@@ -395,6 +400,14 @@ namespace GunsmithExpansion
                 Save(null);
                 ModHelper.SetModDataInt(GunsmithMod.ModId, WaitKey, WaitNights);
                 GunsmithMod.Log("contract fulfilled");
+                try
+                {
+                    OnContractCompleted?.Invoke(c);
+                }
+                catch (Exception e)
+                {
+                    GunsmithMod.Warn("contract completion callback: " + e.Message);
+                }
             }
             else
             {
@@ -463,6 +476,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GunOrderData __instance, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (Contracts.IsCourierOrder(__instance))
                 __result = __instance.baseReward;
         }
@@ -473,6 +487,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Contracts.OnNight();
         }
     }

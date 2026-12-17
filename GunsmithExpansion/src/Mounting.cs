@@ -1,526 +1,501 @@
 using System;
 using System.Collections.Generic;
-using UnityEngine;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using Host = GunsmithExpansion.G009Data.HostDef;
+using Node = GunsmithExpansion.G009Data.SlotNodeDef;
 
 namespace GunsmithExpansion
 {
-    // A point on a gun's picture where a gun mod's mounted picture meets the gun, in picture pixels (x right, y down).
-    internal struct MountPoint
+    internal static partial class Mounting
     {
-        internal readonly int X;
-        internal readonly int Y;
+        internal const string SlotUidTag = Fittings.SlotUidTag;
+        private static readonly ConditionalWeakTable<GridPixelElement, GameSlotInventory[]> extensions =
+            new ConditionalWeakTable<GridPixelElement, GameSlotInventory[]>();
+        private static readonly string[] legacy = { "stock", "rail", "magazine", "under", "barrel", "special", "special", "special" };
 
-        internal MountPoint(int x, int y)
+        // The eight panel grids are nodes 2..9 in the native breadth-first save graph.
+        // Only the final grid gains children, after its own slot (17).
+        internal static void SetUpSlots(GameItem gun, Host host)
         {
-            X = x;
-            Y = y;
-        }
-    }
-
-    // The mount points of one gun (data/mounts.tsv, generated into Mounts.cs); null where the gun has no point for a
-    // slot, for example a stock that is part of the gun's own picture.
-    internal sealed class MountPoints
-    {
-        internal readonly bool Pistol;
-        internal readonly MountPoint?[] Points;
-        // The gun picture's scale step (k0 = 1.2 pixels per centimetre, each step 1.2 times the last; data/gun-steps.tsv)
-        internal readonly string Step;
-        // The first and last column of the gun's top rail around the rail point (data/rail-spans.tsv); -1 when unknown
-        internal readonly int RailX0;
-        internal readonly int RailX1;
-        // One of the game's own guns, drawn seen from a little above: gun mods draw their _vanilla pictures on it
-        // (VVittgenstein 2026-11-03, current/005 quotes 90 and 91)
-        internal readonly bool Vanilla;
-
-        internal MountPoints(bool pistol, MountPoint? stock, MountPoint? rail, MountPoint? barrel, MountPoint? magazine,
-            MountPoint? under, string step, int railX0 = -1, int railX1 = -1, bool vanilla = false)
-        {
-            Pistol = pistol;
-            Points = new[] { stock, rail, barrel, magazine, under };
-            Step = step;
-            RailX0 = railX0;
-            RailX1 = railX1;
-            Vanilla = vanilla;
-        }
-    }
-
-    // The drawn part of a mounted picture, in picture pixels (y down; X1 and Y1 exclusive), for a muzzle device the
-    // row on the bore line: the middle row, or the row data/view-anchors.tsv gives (an eccentric suppressor), for a
-    // sight its feet on the bottom row (a scope's rings or a sight's base), and for a magazine its top 2 rows (the part
-    // that goes into the well); feet and top as first and last column, -1 when none. A muzzle device's column on the
-    // barrel point (the column after the muzzle) is its first drawn column, or the next one for a device that starts
-    // one column into the muzzle (data/muzzle-overlap.tsv).
-    // Spans stores compile-time 4-byte tuples (y0, y1, rx0, rx1) of inclusive sprite-pixel indices covering every drawn
-    // pixel (alpha > 1), pre-merged for 16 px cell occupancy so Mounting.Shape needs zero Texture2D.GetPixel calls.
-    internal struct ViewBox
-    {
-        internal readonly int X0;
-        internal readonly int Y0;
-        internal readonly int X1;
-        internal readonly int Y1;
-        internal readonly int BoreRow;
-        internal readonly int FeetX0;
-        internal readonly int FeetX1;
-        internal readonly int MuzzleX;
-        // The row on the gun's top (a sight) or underside (an under-rail part) where the picture has parts beside the
-        // gun, as the game's makeshift red dot sight and toy laser pointer do (data/view-attach.tsv); -1: its bottom or
-        // top row.
-        internal readonly int AttachRow;
-        internal readonly byte[] Spans;
-
-        internal ViewBox(int x0, int y0, int x1, int y1, int boreRow = -1, int feetX0 = -1, int feetX1 = -1,
-            int muzzleX = -1, int attachRow = -1, byte[] spans = null)
-        {
-            AttachRow = attachRow;
-            X0 = x0;
-            Y0 = y0;
-            X1 = x1;
-            Y1 = y1;
-            BoreRow = boreRow >= 0 ? boreRow : (y0 + y1 - 1) / 2;
-            FeetX0 = feetX0;
-            FeetX1 = feetX1;
-            MuzzleX = muzzleX >= 0 ? muzzleX : x0;
-            Spans = spans;
-        }
-    }
-
-    // Draws this mod's gun mods on the guns they are attached to, the way GunModDirectory draws the game's own:
-    // parentItemSpriteModifierForItemFunc gives the mounted picture and its position (top left corner from the gun
-    // picture's top left corner, y up), parentItemShapeModifierForItemFunc adds the grid cells the picture covers. A
-    // gun mod's mounted pictures are Textures\Items\<mod id>_view_long.png (on long guns) and _view_pistol.png (on
-    // pistols), and the versions drawn for one scale step of the gun pictures (<mod id>_view_long_k1.png and the like;
-    // current/005 section 16.4): a gun takes the version of its step, or the first one where its step has none. The position follows from the gun's mount point for the mod's slot and the drawn part of the picture,
-    // with the offsets measured on the game's guns (tools/mount_points.py): stocks go 2 pixels into the gun's rear,
-    // sights sit on the gun's top with their feet on its rail (OnRail), muzzle devices start after the muzzle with their bore row (ViewBox.BoreRow) on the
-    // barrel's line, magazines go 2 pixels
-    // into the well with the middle of their top on the point (a base plate of at most 3 pixels less), under-rail parts hang from the gun's bottom (centred on
-    // long guns, starting at the trigger guard on pistols). Mods of the special slot, mods without a mounted picture
-    // and guns without a point for the slot draw nothing, as the game's special-slot mods do.
-    internal static class Mounting
-    {
-        private enum Slot
-        {
-            Stock,
-            Rail,
-            Barrel,
-            Magazine,
-            Under,
-        }
-
-        private const int Cell = 16;
-        private static readonly Dictionary<string, Sprite> sprites = new Dictionary<string, Sprite>();
-        private static readonly int[] NeighborDx = { 1, -1, 0, 0 };
-        private static readonly int[] NeighborDy = { 0, 0, 1, -1 };
-
-        internal static void Enable(GameItem mod, ModDef d)
-        {
-            Slot slot;
-            if (!TrySlot(d.Slot, out slot))
-                return;
-            string id = d.Id;
-            mod.parentItemSpriteModifierForItemFunc = (item, inventory, marker, shape, tags, parent) => Sprites(id, slot, parent);
-            mod.parentItemShapeModifierForItemFunc = (item, inventory, marker, shape, tags, parent) => Shape(id, slot, parent);
-        }
-
-        // One of the game's gun mods (VanillaMods): drawn this way on this mod's guns, with the pictures named after
-        // `view`; the game's own functions keep drawing it on the game's guns.
-        internal static void EnableOnModGuns(GameItem mod, string slotName, string view)
-        {
-            Slot slot;
-            if (!TrySlot(slotName, out slot))
-                return;
-            var gameSprites = mod.parentItemSpriteModifierForItemFunc;
-            var gameShape = mod.parentItemShapeModifierForItemFunc;
-            mod.parentItemSpriteModifierForItemFunc = (item, inventory, marker, shape, tags, parent) =>
-                IsModGun(parent) ? Sprites(view, slot, parent)
-                : gameSprites != null ? gameSprites(item, inventory, marker, shape, tags, parent) : new List<ItemSpriteModifier>();
-            mod.parentItemShapeModifierForItemFunc = (item, inventory, marker, shape, tags, parent) =>
-                IsModGun(parent) ? Shape(view, slot, parent)
-                : gameShape != null ? gameShape(item, inventory, marker, shape, tags, parent) : null;
-        }
-
-        private static bool IsModGun(GameItem parent)
-        {
-            MountPoints gun;
-            return parent != null && parent.identifier != null && Mounts.Guns.TryGetValue(parent.identifier, out gun) && !gun.Vanilla;
-        }
-
-        private static bool TrySlot(string name, out Slot slot)
-        {
-            slot = Slot.Stock;
-            switch (name)
+            if (GunsmithMod.VanillaReplaceOnlyMode || gun.contentWindow == null) return;
+            var row = gun.contentWindow.childElement as MachineryPanelRow;
+            var grid = row?.GetPanel("mech_gun_tag_special3")?.content as GridPixelElement;
+            if (host.IsEcosystem && host.Moddable && grid != null && !extensions.TryGetValue(grid, out _))
             {
-                case "stock": slot = Slot.Stock; return true;
-                case "rail": slot = Slot.Rail; return true;
-                case "barrel":
-                case "barrel_suppressor": slot = Slot.Barrel; return true;
-                case "magazine": slot = Slot.Magazine; return true;
-                case "under": slot = Slot.Under; return true;
-                default: return false;
+                var extra = new GameSlotInventory[20];
+                for (int i = 0; i < extra.Length; ++i)
+                {
+                    var slot = new GameSlotInventory();
+                    if (!slot.AddParent(grid)) throw new InvalidOperationException("Cannot attach backing slot.");
+                    slot.handler.SetParent(grid.handler);
+                    slot.Hide();
+                    extra[i] = slot;
+                }
+                extensions.Add(grid, extra);
+            }
+            foreach (var slot in Backing(gun))
+            {
+                GunModHelper.EnableSpecialSlot(slot);
+                slot.maxSlotAddItemFunc = (part, inventory, marker) => 1;
+                slot.mayInventoryAddItemFunc = (part, inventory) => CanEnterSlot(gun, part, inventory);
+                var added = slot.onSlotAddItemEndFunc;
+                var removed = slot.onSlotRemoveItemEndFunc;
+                slot.onSlotAddItemEndFunc = (part, inventory, marker) =>
+                {
+                    if (SaveManager.IsDecoding) return;
+                    if (GetSlotUid(part) == null) GetMountedItems(gun);
+                    added?.Invoke(part, inventory, marker);
+                    RefreshBody(gun);
+                };
+                slot.onSlotRemoveItemEndFunc = (part, inventory, marker) =>
+                {
+                    if (SaveManager.IsDecoding) return;
+                    ClearSlotUid(part);
+                    removed?.Invoke(part, inventory, marker);
+                    RefreshBody(gun);
+                };
             }
         }
 
-        private static List<ItemSpriteModifier> Sprites(string id, Slot slot, GameItem parent)
+        internal static void AppendSlots(GridPixelElement grid, List<GraphNodeStorage> nodes)
         {
-            var list = new List<ItemSpriteModifier>();
-            Sprite sprite;
-            Vector2Int topLeft;
-            ViewBox box;
-            if (Place(id, slot, parent, out sprite, out topLeft, out box))
-                list.Add(new ItemSpriteModifier(sprite, new Vector2(topLeft.x, -topLeft.y)));
+            if (extensions.TryGetValue(grid, out var extra)) nodes.AddRange(extra);
+        }
+
+        internal static List<GameSlotInventory> Backing(GameItem gun)
+        {
+            return GraphUtils.FindChildrenType<GameSlotInventory>(gun);
+        }
+
+        // Read the persistent tag directly. During a move the derived tag set
+        // can still reflect the previous parent until the next validation.
+        internal static string GetSlotUid(GameItem mod)
+        {
+            if (mod == null || !mod.state.IsTag(SlotUidTag)) return null;
+            string value = mod.state.GetTag(SlotUidTag).GetString();
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+
+        internal static void SetSlotUid(GameItem mod, string slotUid)
+        {
+            if (mod == null || GetSlotUid(mod) == slotUid) return;
+            if (string.IsNullOrEmpty(slotUid)) { ClearSlotUid(mod); return; }
+            mod.ModifyTag(SlotUidTag, t => t.Enable().SetString(slotUid), true);
+            mod.SyncModifiedState();
+        }
+
+        internal static void ClearSlotUid(GameItem mod)
+        {
+            if (mod == null || !mod.state.IsTag(SlotUidTag)) return;
+            mod.DisableTag(SlotUidTag, true);
+            mod.SyncModifiedState();
+        }
+
+        internal static bool TryGetPartCode(GameItem mod, out string code)
+        {
+            code = null;
+            if (mod?.identifier == ReedSuppressor.Id) code = "VAN_silencer_makeshift";
+            else if (G009Data.TryGetAccessory(mod?.identifier, out var part)) code = part.Code;
+            return code != null;
+        }
+
+        internal static List<Node> GetActiveSlotNodes(Host host, IDictionary<string, string> mountedCodes)
+            => Fittings.GetActiveSlotNodes(host, mountedCodes);
+
+        internal static List<Node> GetActiveSlotNodes(GameItem gun)
+            => G009Data.TryGetHost(gun?.identifier, out var h) ? GetActiveSlotNodes(h, GetMountedCodes(gun)) : new List<Node>();
+
+        internal static bool CanInstallCode(Host host, IDictionary<string, string> mountedCodes, string slotUid,
+            string candidateCode, out string failReason)
+            => Fittings.CanInstallCode(host, mountedCodes, slotUid, candidateCode, out failReason);
+
+        // Resolve a physical graph in parent-first passes. Explicit valid UIDs win
+        // over inferred legacy positions. Rejected items stay in their slots until
+        // the migration has reserved space or recorded the refund.
+        internal static Dictionary<string, GameItem> Resolve(GameItem gun, bool audit, bool stamp, out List<GameItem> rejected)
+        {
+            var result = new Dictionary<string, GameItem>(StringComparer.Ordinal);
+            var codes = new Dictionary<string, string>(StringComparer.Ordinal);
+            rejected = new List<GameItem>();
+            if (!G009Data.TryGetHost(gun?.identifier, out var h)) return result;
+            var slots = Backing(gun);
+            foreach (var slot in slots)
+                if (slot.childItem != null) rejected.Add(slot.childItem);
+            if (!h.Moddable) return result;
+            int count;
+            do
+            {
+                count = rejected.Count;
+                var active = GetActiveSlotNodes(h, codes);
+                for (int pass = 0; pass < 3; ++pass)
+                {
+                    for (int i = 0; i < rejected.Count; ++i)
+                    {
+                        GameItem part = rejected[i];
+                        if (!TryGetPartCode(part, out string code)) continue;
+                        string tag = GetSlotUid(part);
+                        if ((pass == 0) != (tag != null)) continue;
+                        if (pass == 0 && codes.ContainsKey(tag)) continue;
+                        int position = slots.IndexOf(part.parentInventory as GameSlotInventory);
+                        foreach (Node node in active)
+                        {
+                            string uid = node.SlotUid;
+                            if (codes.ContainsKey(uid) || tag != null && tag != uid) continue;
+                            if (pass == 1 && !MatchesLegacy(h, node, code, position)) continue;
+                            if (!Fittings.FitsNode(h, node, G009Data.AccessoriesByCode[code])) continue;
+                            if (audit && !CanInstallCode(h, codes, uid, code, out _)) continue;
+                            codes.Add(uid, code);
+                            result.Add(uid, part);
+                            if (stamp && tag != uid) SetSlotUid(part, uid);
+                            rejected.RemoveAt(i--);
+                            break;
+                        }
+                    }
+                }
+            } while (rejected.Count > 0 && rejected.Count < count);
+            return result;
+        }
+
+        private static bool MatchesLegacy(Host host, Node node, string code, int index)
+        {
+            if (index < 0 || index >= legacy.Length) return false;
+            if (!host.IsEcosystem) return node.SlotUid == "game:" + legacy[index];
+            if (index >= 5) return node.SlotUid == "internal:special_" + (index - 4);
+            string role = G009Data.AccessoriesByCode[code].VanillaSlot;
+            return node.ParentUid == null && (role == "barrel_suppressor" ? "barrel" : role) == legacy[index];
+        }
+
+        // A read may stamp a missing legacy UID. For display-only queries use
+        // Resolve(gun, false, false, out rejected) to leave both item and tags intact.
+        internal static Dictionary<string, GameItem> GetMountedItems(GameItem gun)
+            => Resolve(gun, false, !SaveManager.IsDecoding && !GunsmithMod.VanillaReplaceOnlyMode, out _);
+
+        private static Dictionary<string, string> Codes(IDictionary<string, GameItem> mounted)
+        {
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var pair in mounted)
+                if (TryGetPartCode(pair.Value, out string code)) result[pair.Key] = code;
+            return result;
+        }
+
+        internal static Dictionary<string, string> GetMountedCodes(GameItem gun) => Codes(GetMountedItems(gun));
+
+        // Child-first removal order. A null root selects the entire loadout.
+        internal static List<string> GetCascadeSlotUids(IDictionary<string, GameItem> mounted, string rootSlotUid)
+        {
+            var list = new List<string>();
+            foreach (string uid in mounted.Keys)
+                if (rootSlotUid == null || Fittings.Below(uid, rootSlotUid)) list.Add(uid);
+            list.Sort((a, b) => b.Length != a.Length ? b.Length.CompareTo(a.Length) : string.CompareOrdinal(a, b));
             return list;
         }
 
-        // Computes the exact 16x16 grid cells covered by drawn pixels of the mounted picture in gun-local cell
-        // coordinates (including cy < 0 above the gun top). Empty bounding-box corners remain 0; if any mod cell is
-        // not 4-connected to parent.shape, a minimal orthogonal bridge is added so the merged modifiedShape stays
-        // 4-connected.
-        private static GridShapeBuilder Shape(string id, Slot slot, GameItem parent)
+        private static bool Editable(GameItem gun)
         {
-            Sprite sprite;
-            Vector2Int topLeft;
-            ViewBox box;
-            if (!Place(id, slot, parent, out sprite, out topLeft, out box))
-                return null;
-
-            // Inventory masks and all sprite layers use the same local origin.
-            Vector2Int shift = ItemShapes.GridPixelOffset(parent);
-            topLeft.x += shift.x;
-            topLeft.y += shift.y;
-            int trimTopPx = ItemShapes.GetTrimTop(parent) * Cell;
-            int gridTopY = topLeft.y - trimTopPx;
-            int minCx, maxCx, minCy, maxCy;
-            byte[] mask;
-            int w, h;
-
-            byte[] spans = box.Spans;
-            if (spans != null && spans.Length >= 4)
-            {
-                minCx = int.MaxValue;
-                maxCx = int.MinValue;
-                minCy = int.MaxValue;
-                maxCy = int.MinValue;
-                for (int i = 0; i + 3 < spans.Length; i += 4)
-                {
-                    int bcx0 = Floor(topLeft.x + spans[i + 2]);
-                    int bcx1 = Floor(topLeft.x + spans[i + 3]);
-                    int bcy0 = Floor(gridTopY + spans[i]);
-                    int bcy1 = Floor(gridTopY + spans[i + 1]);
-                    if (bcx0 < minCx) minCx = bcx0;
-                    if (bcx1 > maxCx) maxCx = bcx1;
-                    if (bcy0 < minCy) minCy = bcy0;
-                    if (bcy1 > maxCy) maxCy = bcy1;
-                }
-                if (maxCx < minCx || maxCy < minCy)
-                    return null;
-
-                w = maxCx - minCx + 1;
-                h = maxCy - minCy + 1;
-                mask = new byte[w * h];
-                for (int i = 0; i + 3 < spans.Length; i += 4)
-                {
-                    int bcx0 = Floor(topLeft.x + spans[i + 2]);
-                    int bcx1 = Floor(topLeft.x + spans[i + 3]);
-                    int bcy0 = Floor(gridTopY + spans[i]);
-                    int bcy1 = Floor(gridTopY + spans[i + 1]);
-                    for (int cy = bcy0; cy <= bcy1; cy++)
-                    {
-                        int rowOffset = (cy - minCy) * w;
-                        for (int cx = bcx0; cx <= bcx1; cx++)
-                            mask[rowOffset + (cx - minCx)] = 1;
-                    }
-                }
-            }
-            else
-            {
-                minCx = Floor(topLeft.x + box.X0);
-                maxCx = Floor(topLeft.x + box.X1 - 1);
-                minCy = Floor(gridTopY + box.Y0);
-                maxCy = Floor(gridTopY + box.Y1 - 1);
-                if (maxCx < minCx || maxCy < minCy)
-                    return null;
-                w = maxCx - minCx + 1;
-                h = maxCy - minCy + 1;
-                mask = new byte[w * h];
-                for (int i = 0; i < mask.Length; i++)
-                    mask[i] = 1;
-            }
-
-            if (parent != null && parent.shape != null)
-                EnsureFourConnected(ref mask, ref minCx, ref minCy, ref w, ref h, parent.shape);
-
-            return new GridShapeBuilder().SetData(mask, w).SetTransform(minCx, minCy, false, 0);
+            if (GunsmithMod.VanillaReplaceOnlyMode || gun?.parentInventory == null || Repair.LockedForDisassembly(gun)
+                || !G009Data.TryGetHost(gun.identifier, out var h) || !h.Moddable || RepairOrders.IsRepairOnly(gun))
+                return false;
+            if (!GunHelper.IsServiceGun(gun) && (!GeneralHelper.IsItemEffectivelyOwned(gun) || GeneralHelper.IsItemLocked(gun))) return false;
+            foreach (var state in Faults.Get(gun).Values)
+                if (state != FaultState.Fixed) return false;
+            return true;
         }
 
-        // Guarantees every occupied cell in the mod mask is 4-connected to parentShape.
-        // Fast-paths without reallocating when all mod cells are already reachable via 4-neighbors from parentShape.
-        private static void EnsureFourConnected(ref byte[] mask, ref int minCx, ref int minCy, ref int w, ref int h,
-            GridShape parentShape)
+        internal static bool CanInstall(GameItem gun, string slotUid, GameItem candidateMod, out string failReason)
         {
-            int pw = parentShape.width;
-            int ph = parentShape.height;
-            if (pw <= 0 || ph <= 0)
-                return;
+            failReason = Fittings.Conflict;
+            if (!Editable(gun) || !TryGetPartCode(candidateMod, out string code) ||
+                Repair.LockedForDisassembly(candidateMod) || !GeneralHelper.IsItemEffectivelyOwned(candidateMod) || ItemPinHelper.IsPinned(candidateMod) ||
+                GeneralHelper.IsItemLocked(candidateMod) || candidateMod.unitCount != 1 ||
+                candidateMod.parentInventory == null || candidateMod.parentInventory.IsRemoveLocked() ||
+                candidateMod.parentInventory.GetParentItem() == gun || !candidateMod.MayRemove()) return false;
+            return CanInstallCode(G009Data.HostsByItemId[gun.identifier], GetMountedCodes(gun), slotUid, code, out failReason);
+        }
 
-            var parentCells = new HashSet<long>();
-            var reached = new HashSet<long>();
-            var queue = new Queue<long>();
-            for (int py = 0; py < ph; py++)
+        internal static bool CanEnterSlot(GameItem gun, GameItem item, GameInventory inv)
+        {
+            if (!G009Data.TryGetHost(gun?.identifier, out var h) || !h.Moddable || !TryGetPartCode(item, out var code))
+                return false;
+            if (Repair.LockedForDisassembly(gun) || !(inv is GameSlotInventory slot) || slot.childItem != null) return false;
+            var codes = Codes(Resolve(gun, false, false, out _));
+            string requested = GetSlotUid(item);
+            foreach (var node in GetActiveSlotNodes(h, codes))
+                if ((requested == null || requested == node.SlotUid) && !codes.ContainsKey(node.SlotUid)
+                    && CanInstallCode(h, codes, node.SlotUid, code, out _)) return true;
+            return false;
+        }
+
+        internal static void Refresh(GameItem gun)
+        {
+            if (gun == null) return;
+            RefreshBody(gun);
+            GunHelper.UpdateCurrentGunStats(gun);
+            gun.ValidateShapeState();
+            gun.Validate();
+        }
+
+        internal sealed class Move
+        {
+            internal readonly GameItem Item;
+            internal readonly GameInventory From;
+            internal readonly GridShape Before;
+            internal readonly string OldUid;
+            internal GameGridInventory Destination;
+            internal GridShape After;
+
+            internal Move(GameItem item)
             {
-                for (int px = 0; px < pw; px++)
-                {
-                    if (parentShape.GetLocal(px, py) != 0)
+                Item = item;
+                From = item.parentInventory;
+                Before = item.modifiedShape.Clone();
+                OldUid = GetSlotUid(item);
+            }
+
+            internal bool Detach() => Item.parentInventory == null || Item.parentInventory.Expel(Item);
+
+            internal bool Place(GameInventory dest, GridShape at)
+            {
+                Item.modifiedShape = new GridShapeBuilder(Item.modifiedShape).SetTransform(at).Build();
+                return dest.UncheckedAccept(Item) && Item.parentInventory == dest;
+            }
+
+            internal void Restore()
+            {
+                SetSlotUid(Item, OldUid);
+                if (Item.parentInventory == From) { Item.modifiedShape = Before; return; }
+                if (!Detach() || !Place(From, Before))
+                    throw new InvalidOperationException("Could not restore " + Item.identifier);
+            }
+        }
+
+        private static bool Intersect(byte a, byte b) => a != 0 && b != 0;
+
+        internal static GridShape Locate(GameInventory inventory, GameItem item, GridShape anchor,
+            List<GameItem> ignored, List<Move> reserved)
+        {
+            int width, height;
+            if (inventory is GameGridInventory grid)
+            {
+                width = grid.inventoryShape.width;
+                height = grid.inventoryShape.height;
+            }
+            else if (inventory is GameGridScrollableInventory scroll)
+            {
+                width = scroll.width;
+                height = scroll.height;
+            }
+            else return null;
+            for (int turn = 0; turn < 4; ++turn)
+            {
+                var b = new GridShapeBuilder(item.modifiedShape)
+                    .SetTransform(0, 0, anchor?.flipped ?? false, ((anchor?.orientation ?? 0) + turn) % 4);
+                GridShape best = null;
+                int distance = int.MaxValue;
+                for (int y = 0; y <= height - b.globalHeight; ++y)
+                    for (int x = 0; x <= width - b.globalWidth; ++x)
                     {
-                        long k = PackCell(px, py);
-                        parentCells.Add(k);
-                        reached.Add(k);
-                        queue.Enqueue(k);
-                    }
-                }
-            }
-            if (parentCells.Count == 0)
-                return;
-
-            var modCells = new HashSet<long>();
-            for (int dy = 0; dy < h; dy++)
-            {
-                int row = dy * w;
-                for (int dx = 0; dx < w; dx++)
-                {
-                    if (mask[row + dx] != 0)
-                        modCells.Add(PackCell(minCx + dx, minCy + dy));
-                }
-            }
-            if (modCells.Count == 0)
-                return;
-
-            FloodIntoMod(queue, reached, modCells);
-
-            var unreached = new List<long>();
-            foreach (long k in modCells)
-            {
-                if (!reached.Contains(k))
-                    unreached.Add(k);
-            }
-            if (unreached.Count == 0)
-                return;
-
-            int maxCx = minCx + w - 1;
-            int maxCy = minCy + h - 1;
-            while (unreached.Count > 0)
-            {
-                int bestDist = int.MaxValue;
-                int bestAx = 0, bestAy = 0, bestBx = 0, bestBy = 0;
-                foreach (long rk in reached)
-                {
-                    int ax, ay;
-                    UnpackCell(rk, out ax, out ay);
-                    for (int i = 0; i < unreached.Count; i++)
-                    {
-                        int bx, by;
-                        UnpackCell(unreached[i], out bx, out by);
-                        int dist = Math.Abs(ax - bx) + Math.Abs(ay - by);
-                        if (dist < bestDist)
+                        int d = anchor == null ? 0 : Math.Abs(x - anchor.minX) + Math.Abs(y - anchor.minY);
+                        if (d >= distance) continue;
+                        GridShape at = b.SetPosition(x, y).Build();
+                        if (reserved != null && reserved.Exists(r => r.Destination == inventory &&
+                            r.After.IntersectsBounds(at) && r.After.Intersects(at, Intersect))) continue;
+                        if (!inventory.CheckShapePlacement(item, at, ignored)) continue;
+                        if (item.MayParentShapeModifier())
                         {
-                            bestDist = dist;
-                            bestAx = ax;
-                            bestAy = ay;
-                            bestBx = bx;
-                            bestBy = by;
-                            if (bestDist <= 2)
-                                break;
+                            var marker = new SlotMarker { item = item, inventory = inventory, itemGridShape = at, numTransfer = item.unitCount };
+                            if (!inventory.CheckChangeParentShapeStateModifier(item, marker, at, item.modifiedState)) continue;
                         }
+                        if (d == 0) return at;
+                        distance = d;
+                        best = at.Clone();
                     }
-                    if (bestDist <= 2)
-                        break;
-                }
-
-                // Prefer stepping along the axis that keeps intermediate bridge cells inside the existing mod bounds.
-                bool stepXFirst = bestBx >= minCx && bestBx <= maxCx && bestAy >= minCy && bestAy <= maxCy;
-                int cx = bestAx;
-                int cy = bestAy;
-                if (stepXFirst)
-                {
-                    while (cx != bestBx)
-                    {
-                        cx += cx < bestBx ? 1 : -1;
-                        AddBridgeCell(cx, cy, modCells, reached, queue, ref minCx, ref maxCx, ref minCy, ref maxCy);
-                    }
-                    while (cy != bestBy)
-                    {
-                        cy += cy < bestBy ? 1 : -1;
-                        AddBridgeCell(cx, cy, modCells, reached, queue, ref minCx, ref maxCx, ref minCy, ref maxCy);
-                    }
-                }
-                else
-                {
-                    while (cy != bestBy)
-                    {
-                        cy += cy < bestBy ? 1 : -1;
-                        AddBridgeCell(cx, cy, modCells, reached, queue, ref minCx, ref maxCx, ref minCy, ref maxCy);
-                    }
-                    while (cx != bestBx)
-                    {
-                        cx += cx < bestBx ? 1 : -1;
-                        AddBridgeCell(cx, cy, modCells, reached, queue, ref minCx, ref maxCx, ref minCy, ref maxCy);
-                    }
-                }
-
-                FloodIntoMod(queue, reached, modCells);
-                unreached.RemoveAll(k => reached.Contains(k));
+                if (best != null) return best;
             }
-
-            w = maxCx - minCx + 1;
-            h = maxCy - minCy + 1;
-            mask = new byte[w * h];
-            foreach (long k in modCells)
-            {
-                int cx, cy;
-                UnpackCell(k, out cx, out cy);
-                mask[(cy - minCy) * w + (cx - minCx)] = 1;
-            }
+            return null;
         }
 
-        private static void FloodIntoMod(Queue<long> queue, HashSet<long> reached, HashSet<long> modCells)
+        private static bool PlanReturns(List<Move> moves, Move incoming, IList<GameGridInventory> destinations)
         {
-            while (queue.Count > 0)
+            var placed = new List<Move>();
+            var largest = new List<Move>(moves);
+            largest.Sort((a, b) => (b.Before.width * b.Before.height).CompareTo(a.Before.width * a.Before.height));
+            foreach (var move in largest)
             {
-                int x, y;
-                UnpackCell(queue.Dequeue(), out x, out y);
-                for (int d = 0; d < 4; d++)
+                foreach (var grid in destinations)
                 {
-                    long nk = PackCell(x + NeighborDx[d], y + NeighborDy[d]);
-                    if (modCells.Contains(nk) && reached.Add(nk))
-                        queue.Enqueue(nk);
-                }
-            }
-        }
-
-        private static void AddBridgeCell(int cx, int cy, HashSet<long> modCells, HashSet<long> reached, Queue<long> queue,
-            ref int minCx, ref int maxCx, ref int minCy, ref int maxCy)
-        {
-            long k = PackCell(cx, cy);
-            modCells.Add(k);
-            if (cx < minCx) minCx = cx;
-            if (cx > maxCx) maxCx = cx;
-            if (cy < minCy) minCy = cy;
-            if (cy > maxCy) maxCy = cy;
-            if (reached.Add(k))
-                queue.Enqueue(k);
-        }
-
-        private static long PackCell(int x, int y)
-        {
-            return ((long)x << 32) | (uint)y;
-        }
-
-        private static void UnpackCell(long packed, out int x, out int y)
-        {
-            x = (int)(packed >> 32);
-            y = (int)(packed & 0xFFFFFFFFL);
-        }
-
-        private static int Floor(int pixels)
-        {
-            return (int)Math.Floor(pixels / (double)Cell);
-        }
-
-        // Where the mounted picture of mod `id` goes on `parent`: its top left corner in the gun picture's pixels.
-        private static bool Place(string id, Slot slot, GameItem parent, out Sprite sprite, out Vector2Int topLeft,
-            out ViewBox box)
-        {
-            sprite = null;
-            topLeft = default(Vector2Int);
-            box = default(ViewBox);
-            MountPoints gun;
-            if (parent == null || parent.identifier == null || !Mounts.Guns.TryGetValue(parent.identifier, out gun))
-                return false;
-            MountPoint? p = gun.Points[(int)slot];
-            string key = ViewKey(id, gun, parent.identifier);
-            if (p == null || !Mounts.Views.TryGetValue(key, out box))
-                return false;
-            sprite = ModSprite(key);
-            if (sprite == null)
-                return false;
-            int x = p.Value.X, y = p.Value.Y;
-            int midX = (box.X0 + box.X1) / 2;
-            switch (slot)
-            {
-                case Slot.Stock:
-                    topLeft = new Vector2Int(x + 2 - box.X1, y - box.Y0);
-                    break;
-                case Slot.Rail:
-                    topLeft = new Vector2Int(OnRail(x - midX, box, gun), box.AttachRow >= 0 ? y - box.AttachRow : y + 1 - box.Y1);
-                    break;
-                case Slot.Barrel:
-                    topLeft = new Vector2Int(x - box.MuzzleX, y - box.BoreRow);
-                    break;
-                case Slot.Magazine:
-                {
-                    // 2 pixels into the well; a picture of at most 3 pixels (the base plate under a pistol grip, the
-                    // magazine body hidden in the grip) goes in by its height less 2, so it stays below the grip. The
-                    // middle of the top 2 rows (the part in the well) goes on the point, the middle of the well
-                    // (tools/align_magazines.py): a curved magazine's bottom reaches further forward (VVittgenstein 2026-11-03,
-                    // current/005 quotes 101 and 102)
-                    int topMid = box.FeetX0 >= 0 ? (box.FeetX0 + box.FeetX1 + 1) / 2 : midX;
-                    topLeft = new Vector2Int(x - topMid, y - Math.Min(2, Math.Max(0, box.Y1 - box.Y0 - 2)) - box.Y0);
+                    if (grid == null || grid.IsInsertLocked() || !grid.MayHaveValidInventorySlot(move.Item)) continue;
+                    var ignore = new List<GameItem>();
+                    if (incoming?.From == grid) ignore.Add(incoming.Item);
+                    GridShape at = Locate(grid, move.Item, null, ignore, placed);
+                    if (at == null) continue;
+                    move.Destination = grid;
+                    move.After = at;
+                    placed.Add(move);
                     break;
                 }
-                default:
-                    // An under-rail picture with the columns of its mount (FeetX0 and FeetX1, data/under-anchors.tsv) has the middle of
-                    // them on the point, on a pistol their first column (T-035's assembly, final-strategy 347: a laser's mount block
-                    // and a bipod's clamp stood behind the rail they hang from); the others as before.
-                    topLeft = new Vector2Int(gun.Pistol ? x - (box.FeetX0 >= 0 ? box.FeetX0 : box.X0) : x - (box.FeetX0 >= 0 ? (box.FeetX0 + box.FeetX1 + 1) / 2 : midX),
-                        y - 1 - (box.AttachRow >= 0 ? box.AttachRow : box.Y0));
-                    break;
+                if (move.Destination == null) return false;
             }
             return true;
         }
 
-        // A sight centred on the rail point (picture column `left`) whose feet stand off the gun's top rail moves along
-        // the gun as little as it takes to stand on it, at least one pixel in from the rail's ends; on a rail shorter
-        // than the feet they are centred on it. VVittgenstein 2026-11-02 (current/005 quote 44): scopes stood with their rear
-        // ring in the air behind the rail.
-        internal static int OnRail(int left, ViewBox box, MountPoints gun)
+        private static bool Reposition(Move body)
         {
-            if (box.FeetX0 < 0 || gun.RailX0 < 0)
-                return left;
-            int f0 = left + box.FeetX0, f1 = left + box.FeetX1;
-            int lo = gun.RailX0 + 1, hi = gun.RailX1 - 1;
-            if (f1 - f0 > hi - lo)
-                return left + (lo + hi - f0 - f1) / 2;
-            if (f0 < lo)
-                return left + lo - f0;
-            if (f1 > hi)
-                return left - (f1 - hi);
-            return left;
+            GameItem gun = body.Item;
+            if (body.From is GameSlotInventory slot)
+            {
+                gun.modifiedShape = new GridShapeBuilder(gun.modifiedShape).SetTransform(0, 0, false, slot.defaultOrientation).Build();
+                return gun.parentInventory == slot;
+            }
+            var ignore = new List<GameItem> { gun };
+            var home = Locate(body.From, gun, body.Before, ignore, null);
+            if (home != null)
+            {
+                gun.modifiedShape = home;
+                return true;
+            }
+            var store = EmporiumEntry.Instance;
+            if (store == null || !GeneralHelper.IsItemEffectivelyOwned(gun) || !gun.MayRemove()) return false;
+            foreach (GameInventory dest in new GameInventory[] { store.invElement, store.backInvinvElement })
+            {
+                if (dest == null || dest == body.From || dest.IsInsertLocked() || !dest.MayHaveValidInventorySlot(gun)) continue;
+                var at = Locate(dest, gun, null, ignore, null);
+                if (at != null) return body.Detach() && body.Place(dest, at);
+            }
+            return false;
         }
 
-        // The mounted picture of gun mod `id` used on `gun` (identifier `gunId`): on the game's own guns the version drawn
-        // the way the game draws its guns (_vanilla); else the version drawn for the gun's scale step, else the first. A
-        // muzzle device that would stand half a pixel off the gun's barrel or be less high than it takes its taller
-        // version (Mounts.Variants, tools/muzzle_variants.py; VVittgenstein 2026-11-03, current/005 quotes 102 and 103).
-        internal static string ViewKey(string id, MountPoints gun, string gunId)
+        // Reserve returns before detaching anything. A false result leaves the
+        // original item instances and their grid transforms in place.
+        internal static bool TryInstall(GameItem gun, string slotUid, GameItem candidateMod, GameGridInventory returnInventory,
+            out List<GameItem> displacedItems, out string failReason)
         {
-            string key = id + (gun.Pistol ? "_view_pistol" : "_view_long");
-            if (gun.Vanilla && Mounts.Views.ContainsKey(key + "_vanilla"))
-                key += "_vanilla";
-            else if (gun.Step != null && Mounts.Views.ContainsKey(key + "_" + gun.Step))
-                key += "_" + gun.Step;
-            string taller;
-            return gunId != null && Mounts.Variants.TryGetValue(gunId + "|" + key, out taller) ? taller : key;
+            displacedItems = new List<GameItem>();
+            if (!CanInstall(gun, slotUid, candidateMod, out failReason)) return false;
+            return Change(gun, slotUid, candidateMod, new[] { returnInventory }, displacedItems, out failReason);
         }
 
-        private static Sprite ModSprite(string key)
+        internal static bool TryUninstall(GameItem gun, string slotUid, GameGridInventory returnInventory,
+            out List<GameItem> removedItems, out string failReason)
         {
-            Sprite sprite;
-            if (sprites.TryGetValue(key, out sprite))
-                return sprite;
-            LoadedMod mod = ModLoader.Mods.Find(m => m.Instance is GunsmithMod);
-            if (mod == null || mod.Sprites == null || !mod.Sprites.TryGetValue(key, out sprite))
-                sprite = null;
-            sprites[key] = sprite;
-            return sprite;
+            removedItems = new List<GameItem>();
+            return Change(gun, slotUid, null, new[] { returnInventory }, removedItems, out failReason);
+        }
+
+        // Detach the loadout as a single transaction. On failure unplaced
+        // contains the items still on the gun. The gun itself is never consumed.
+        internal static bool DisassembleAll(GameItem gun, IList<GameGridInventory> targetInventories,
+            out List<GameItem> unmounted, out List<GameItem> unplaced)
+        {
+            unmounted = new List<GameItem>();
+            unplaced = new List<GameItem>();
+            if (gun == null) return false;
+            if (Change(gun, null, null, targetInventories, unmounted, out _)) return true;
+            foreach (var slot in Backing(gun))
+                if (slot.childItem != null) unplaced.Add(slot.childItem);
+            return false;
+        }
+
+        private static bool Change(GameItem gun, string root, GameItem candidate, IList<GameGridInventory> destinations,
+            List<GameItem> returns, out string reason)
+        {
+            reason = Fittings.Conflict;
+            if (!Editable(gun) || destinations == null) return false;
+            var mounted = Resolve(gun, true, true, out var invalid);
+            if (invalid.Count != 0 || (candidate == null && root != null && !mounted.ContainsKey(root))) return false;
+            var moves = new List<Move>();
+            foreach (string key in GetCascadeSlotUids(mounted, root))
+            {
+                var item = mounted[key];
+                if (!GeneralHelper.IsItemOwned(item) || ItemPinHelper.IsPinned(item) ||
+                    item.parentInventory.IsRemoveLocked() || Repair.LockedForDisassembly(item)) return false;
+                moves.Add(new Move(item));
+            }
+            Move incoming = candidate != null ? new Move(candidate) : null;
+            GameSlotInventory target = null;
+            if (incoming != null)
+            {
+                target = mounted.TryGetValue(root, out var old) ? old.parentInventory as GameSlotInventory :
+                    Backing(gun).Find(slot => slot.childItem == null && !slot.IsInsertLocked());
+                if (target == null || target.IsInsertLocked()) return false;
+            }
+            var body = new Move(gun);
+            reason = PlayerStore.HasInstance
+                ? Text.Pick("库存空间不足，已取消本次操作。", "Insufficient inventory space. Changes cancelled.")
+                : "Insufficient inventory space. Changes cancelled.";
+            if (!PlanReturns(moves, incoming, destinations)) return false;
+            bool committed = false;
+            try
+            {
+                if (incoming != null && !incoming.Detach()) return false;
+                foreach (Move move in moves)
+                {
+                    if (!move.Detach()) return false;
+                    ClearSlotUid(move.Item);
+                    if (!move.Place(move.Destination, move.After)) return false;
+                }
+                if (incoming != null)
+                {
+                    SetSlotUid(candidate, root);
+                    var at = new GridShapeBuilder(incoming.Before).SetTransform(0, 0, false, target.defaultOrientation).Build();
+                    if (!incoming.Place(target, at)) return false;
+                }
+                Refresh(gun);
+                if (!Reposition(body)) return false;
+                foreach (var move in moves) returns.Add(move.Item);
+                committed = true;
+                reason = null;
+                return true;
+            }
+            finally
+            {
+                if (!committed)
+                {
+                    if (incoming != null && incoming.Item.parentInventory == target) incoming.Detach();
+                    for (int i = moves.Count - 1; i >= 0; --i) moves[i].Restore();
+                    incoming?.Restore();
+                    Refresh(gun);
+                    body.Restore();
+                }
+                gun.parentInventory?.Validate();
+                gun.Validate();
+                OverlayHandler.current?.UpdateInventoryStateUI();
+            }
+        }
+    }
+
+    // Preserve the native slot previews, tag aggregation and independent guns.
+    // Refit only the final composition with all of its visible layers present.
+    [HarmonyPatch(typeof(GameItem), nameof(GameItem.ComputeModifiedShapeState))]
+    internal static class MountedGridPatch
+    {
+        private static void Postfix(GameItem __instance, GridShape addModItem, GridShape addModInv,
+            GameItem ignoreItem, ref (GridShape, int, int, TagSystem) __result)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode || SaveManager.IsDecoding || addModItem != null ||
+                addModInv != null || ignoreItem != null || __instance.modifiedShape == null ||
+                !__instance.useSpriteFromMod || !G009Data.TryGetHost(__instance.identifier, out var host) || !host.Moddable) return;
+            Mounting.ApplyComposite(__instance, host, ref __result);
+        }
+    }
+
+    [HarmonyPatch(typeof(GridPixelElement), "get_children")]
+    internal static class ExtraSlotChildrenPatch
+    {
+        private static void Postfix(GridPixelElement __instance, List<GraphNodeStorage> __result)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
+            Mounting.AppendSlots(__instance, __result);
+        }
+    }
+
+    [HarmonyPatch(typeof(ItemMouseDoubleClickHandler), nameof(ItemMouseDoubleClickHandler.OpenContentAction))]
+    internal static class LockedGunContentPatch
+    {
+        private static bool Prefix(GameItem newItem)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
+            return !G009Data.TryGetHost(newItem?.identifier, out var h) || !h.IsFirearm;
         }
     }
 }

@@ -34,6 +34,7 @@ namespace GunsmithExpansion
         {
             internal string[] Tiers;
             internal int GameGuns;
+            internal string UsedCasingId;
         }
 
         // Set while a seller's stock goes on the counter.
@@ -70,7 +71,11 @@ namespace GunsmithExpansion
             if (client == null)
                 return;
             var stock = new Stock { Tiers = tiers, GameGuns = gameGuns };
-            if (!Sellers.AroundStock(client, () => current = stock, () => current = null))
+            if (!Sellers.AroundStock(client, () =>
+            {
+                stock.UsedCasingId = null;
+                current = stock;
+            }, () => current = null))
                 return;
             if (kind != null)
             {
@@ -104,6 +109,19 @@ namespace GunsmithExpansion
             return gun;
         }
 
+        // Keep the native seller's two casing rolls. Select the matching component
+        // only after a replacement gun actually reached the counter.
+        internal static void RecordPlacedGun(GameItem gun)
+        {
+            if (current == null || gun?.parentInventory == null || !gun.IsTag("GUN_CALIBER_TAG"))
+                return;
+            string id = Reloader.UsedCasingId(gun.GetTagReadonly("GUN_CALIBER_TAG").GetInt());
+            if (id != null && DirectoryMaster.Has<GameItem>(id))
+                current.UsedCasingId = id;
+        }
+
+        internal static string UsedCasingId => current?.UsedCasingId;
+
         // Destroys an item that is in no inventory and not destroyed yet (the test of GraphUtils.DestroyIfUnplaced, without its report of an unplaced item).
         internal static void DestroyIfLoose(GameItem item)
         {
@@ -116,11 +134,22 @@ namespace GunsmithExpansion
         }
     }
 
+    [HarmonyPatch(typeof(StoreClientListGun), "AddSellerReloadingSupplies")]
+    internal static class SellerCasingPatch
+    {
+        private static void Prefix(ref string usedCasingId)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
+            usedCasingId = GunSellers.UsedCasingId ?? usedCasingId;
+        }
+    }
+
     [HarmonyPatch(typeof(StoreClientListGun), nameof(StoreClientListGun.CreateLLGunSeller))]
     internal static class LowerLevelSellerPatch
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             GunSellers.OnLowerLevel(__result);
         }
     }
@@ -130,6 +159,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             GunSellers.OnMercenary(__result);
         }
     }
@@ -139,6 +169,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             GunSellers.OnUpperLevel(__result);
         }
     }
@@ -155,6 +186,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(ref GameItem gameItem, ref bool isOwend, ref bool isStolen, ref bool ignorePerk, ref int forcedHeat, object[] __args, out GameItem[] __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) { __state = default; return; }
             __state = null;
             GameItem gun = GunSellers.Instead(gameItem);
             if (gun != null)
@@ -173,10 +205,12 @@ namespace GunsmithExpansion
         // that gun stays and this mod's gun goes.
         private static void Finalizer(GameItem gameItem, GameItem[] __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__state == null)
                 return;
             if (!ReferenceEquals(gameItem, __state[1]))
                 GunsmithMod.Log("gun seller: the counter was offered " + (gameItem != null ? gameItem.identifier : "nothing") + " in place of " + __state[1].identifier);
+            GunSellers.RecordPlacedGun(__state[1]);
             GunSellers.DestroyIfLoose(__state[0]);
             GunSellers.DestroyIfLoose(__state[1]);
         }

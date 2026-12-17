@@ -33,6 +33,7 @@ namespace GunsmithExpansion
         // UpdateGroupVisibility calls UpdateRepGainText: the inner call finds no repair customer and leaves it to the outer one.
         private static void Prefix(out StoreClient __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) { __state = default; return; }
             __state = RepairOrders.CurrentCustomer();
             if (__state != null)
             {
@@ -43,6 +44,7 @@ namespace GunsmithExpansion
 
         private static Exception Finalizer(StoreClient __state, Exception __exception)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return __exception;
             if (__state != null)
             {
                 __state.clientIntent = StoreClient.ClientIntent.GUNSMITH;
@@ -58,6 +60,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(List<BargainType> shown)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (RepairBargain.Panel != null && shown != null)
                 shown.RemoveAll(type => (int)type > 1);
         }
@@ -73,11 +76,13 @@ namespace GunsmithExpansion
     {
         private static void Prefix(StoreClient storeClient, out bool __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) { __state = default; return; }
             __state = storeClient != null && RepairOrders.CurrentCustomer() == storeClient;
         }
 
         private static void Postfix(StoreClient storeClient, bool __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (!__state)
                 return;
             storeClient.ClearTradeRepMultiplierOverrides();
@@ -96,6 +101,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             return RepairOrders.CurrentCustomer() == null;
         }
     }
@@ -106,6 +112,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (RepairOrders.CurrentCustomer() != null && NegociationUIManager.Instance != null && NegociationUIManager.Instance.IsOpen)
                 NegociationUIManager.Instance.RefreshUI();
         }
@@ -117,6 +124,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem gun, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (RepairOrders.OrderOf(gun) != null)
                 __result = RepairOrders.Bargained(__result);
         }
@@ -129,6 +137,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem gun, ref bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__result && RepairOrders.IsRepairOnly(gun))
                 __result = false;
         }

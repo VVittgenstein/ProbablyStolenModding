@@ -27,6 +27,7 @@ namespace GunsmithExpansion
     // here with the other uses.
     internal static class Repair
     {
+        internal static System.Action<GameItem> OnGunRepairedInShop = null;
         internal const string ServiceTag = "GSE_SERVICE";
         private const int PartsPercentOfValue = 20;
         private const int GunPartValue = 25;
@@ -57,6 +58,10 @@ namespace GunsmithExpansion
         // null leaves the game's answer.
         internal static bool? Allow(GameItem source, GameItem target)
         {
+            if (BlockedTool(source, target))
+                return false;
+            if (PrecisionToolHelper.IsPrecisionTool(source) && Faults.IsModGun(target))
+                return CanDisassemble(source, target);
             if (IngotCut.Applies(source, target) || ReedSuppressor.Applies(source, target) || Cabinets.MayUpgrade(source, target))
                 return true;
             SurveyPlan sample = Survey.Sample(source, target);
@@ -74,6 +79,17 @@ namespace GunsmithExpansion
         // true when this mod handled the use, so the game's GameItem.Target does not run.
         internal static bool Handle(GameItem source, GameItem target)
         {
+            if (BlockedTool(source, target))
+            {
+                ReportLocked();
+                return true;
+            }
+            if (PrecisionToolHelper.IsPrecisionTool(source) && Faults.IsModGun(target))
+            {
+                if (CanDisassemble(source, target))
+                    GunHelper.DisassembleWeaponLossless(target);
+                return true;
+            }
             if (IngotCut.Applies(source, target))
             {
                 IngotCut.Cut(source, target);
@@ -92,7 +108,7 @@ namespace GunsmithExpansion
             SurveyPlan sample = Survey.Sample(source, target);
             if (sample != null && Survey.CanDo(sample, source))
             {
-                Survey.Do(source, sample);
+                Survey.Do(source, target, sample);
                 return true;
             }
             if (source == null || !Faults.IsModGun(target))
@@ -103,6 +119,39 @@ namespace GunsmithExpansion
             Apply(plan, source, target);
             return true;
         }
+
+        internal static bool BlockedTool(GameItem source, GameItem target)
+        {
+            if (source == null || target == null || !target.IsGameItemType("FIREARM")) return false;
+            bool precision = PrecisionToolHelper.IsPrecisionTool(source);
+            if (!precision && source.identifier != "screwdriver") return false;
+            // The screwdriver can still address a concrete fault on a loan.
+            return LockedForDisassembly(target) && (precision || !Faults.IsModGun(target) || Find(source, target) == null);
+        }
+
+        internal static bool LockedForDisassembly(GameItem gun)
+        {
+            return gun != null && (gun.IsTag(LincolnItems.QuestLoanTag) || G009UISystems.IsQuestItemLocked(gun));
+        }
+
+        internal static void ReportLocked()
+        {
+            StoreUIManager.Instance?.Notify(Text.Pick("任务锁定枪械不可拆解。", "Quest-locked firearms cannot be disassembled."), "default");
+        }
+
+        internal static bool IsShopGun(GameItem gun)
+        {
+            return Faults.IsModGun(gun) && gun.IsTag("ADV_GUN_TAG") && gun.parentInventory != null
+                && !gun.IsTag(ServiceTag) && !LockedForDisassembly(gun) && !GunHelper.IsServiceGun(gun)
+                && !GeneralHelper.IsItemLocked(gun) && GeneralHelper.IsItemEffectivelyOwned(gun);
+        }
+
+        private static bool CanDisassemble(GameItem tool, GameItem gun)
+        {
+            return IsShopGun(gun) && !tool.forceDisableUse && GeneralHelper.IsItemEffectivelyOwned(tool)
+                && PrecisionToolHelper.CanDisassemble(tool, gun);
+        }
+
 
         internal static int PartsFor(GameItem gun)
         {
@@ -146,6 +195,11 @@ namespace GunsmithExpansion
                 return null;
             // Written like the game's lines: the action in bold, the gun underlined.
             string gun = "<u>" + target.GetDisplayName(true) + "</u>";
+            if (PrecisionToolHelper.IsPrecisionTool(source))
+                return CanDisassemble(source, target)
+                    ? string.Format(Text.Pick("<b>无损拆解</b>{0}，取回全部配件和制造材料",
+                        "<b>Disassemble losslessly</b> {0} and recover all attachments and materials"), gun)
+                    : null;
             Plan plan = Find(source, target);
             if (plan == null)
             {
@@ -200,7 +254,7 @@ namespace GunsmithExpansion
                 case "xray_scanner":
                     return gun.IsTag(Faults.InternalCheckedTag) ? null : new Plan { Inspect = true, Surface = false };
             }
-            if (!GeneralHelper.IsItemEffectivelyOwned(gun) && !gun.IsTag(ServiceTag))
+            if (!GeneralHelper.IsItemEffectivelyOwned(gun) && !gun.IsTag(ServiceTag) && !gun.IsTag(LincolnItems.QuestLoanTag))
                 return null;
             if (Chemistry.IsSolvent(source))
                 return Cleaning(source, gun, faults, true);
@@ -420,6 +474,8 @@ namespace GunsmithExpansion
         private static void Apply(Plan plan, GameItem source, GameItem gun)
         {
             Dictionary<Fault, FaultState> faults = Faults.Get(gun);
+            bool fixedNow = !plan.Inspect && plan.Result == FaultState.Fixed &&
+                faults.TryGetValue(plan.Fault, out FaultState before) && before != FaultState.Fixed;
             if (plan.Inspect)
             {
                 foreach (Fault f in new List<Fault>(faults.Keys))
@@ -462,8 +518,33 @@ namespace GunsmithExpansion
                 else
                     source.Destroy();
             }
+            if (fixedNow)
+            {
+                // The callback can inspect Faults.AllFixed to distinguish the final repair.
+                gun.EnableTag(Faults.ShopRepairedTag, false);
+                try
+                {
+                    OnGunRepairedInShop?.Invoke(gun);
+                }
+                catch (System.Exception e)
+                {
+                    GunsmithMod.Warn("repair callback: " + e.Message);
+                }
+            }
             if (OverlayHandler.current != null)
                 OverlayHandler.current.UpdateInventoryStateUI();
+        }
+    }
+
+    // MayTarget is polled while hovering. Report a refusal once on release,
+    // before the game discards the blocked target and resets its drag state.
+    [HarmonyPatch(typeof(ItemMouseDragHandler), "EndDrag")]
+    internal static class QuestToolDropPatch
+    {
+        private static void Prefix(bool cancelled, GameItemElement ___currentItem, GameItem ___lastItem)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
+            if (!cancelled && Repair.BlockedTool(___currentItem, ___lastItem)) Repair.ReportLocked();
         }
     }
 
@@ -472,6 +553,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem __instance, GameItem targetItem, ref bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             bool? allow = Repair.Allow(__instance, targetItem);
             if (allow.HasValue)
                 __result = allow.Value;
@@ -483,6 +565,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem __instance, GameItem targetItem, ref bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             bool? allow = Repair.Allow(__instance, targetItem);
             if (allow.HasValue)
                 __result = allow.Value;
@@ -494,9 +577,153 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(GameItem __instance, GameItem targetItem)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             return !Repair.Handle(__instance, targetItem);
         }
     }
+
+    // The native lossless method calls DisassembleWeapon first, which would enter
+    // the screwdriver patch. Handle the entire mod transaction at the outer call.
+    [HarmonyPatch(typeof(GunHelper), nameof(GunHelper.DisassembleWeaponLossless))]
+    internal static class LosslessDisassemblyPatch
+    {
+        private static bool Prefix(GameItem targetItem)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
+            if (Repair.LockedForDisassembly(targetItem))
+            {
+                Repair.ReportLocked();
+                return false;
+            }
+            if (!Faults.IsModGun(targetItem))
+                return true;
+            if (Repair.IsShopGun(targetItem) && !TryDisassemble(targetItem))
+                StoreUIManager.Instance?.Notify(Text.Pick("无法取回全部配件和材料，请先腾出库存空间。",
+                    "Make room in storage for all attachments and materials."), "default");
+            return false;
+        }
+
+        internal static Dictionary<string, int> Materials(GameItem gun)
+        {
+            if (MachinePrinter.TryGetPrintMaterials(gun, out var recorded) && recorded.Count > 0)
+            {
+                // Frame printing records only the printer inputs. Assembly spends one part.
+                if (!recorded.ContainsKey("gun_part"))
+                    recorded.Add("gun_part", 1);
+                return recorded;
+            }
+            GunDef def = RepairOrders.Find(gun.identifier);
+            if (Production.HasChip(def))
+            {
+                var recipe = new Dictionary<string, int> { { "gun_part", 1 } };
+                if (Production.Level(def) == 1)
+                    recipe.Add("printer_plastic", Production.Plastic(def));
+                else
+                    recipe.Add("metal_ingot", Production.Ingots(def));
+                return recipe;
+            }
+            return new Dictionary<string, int> { { "gun_part", System.Math.Max(1, (int)(gun.unitValue / 25)) } };
+        }
+
+        // Use whole-item placements so every change can be reversed. EmporiumTryAdd
+        // destroys an unplaced item when its last fallback is full.
+        private static bool Place(GameItem item, List<GameGridInventory> destinations)
+        {
+            foreach (var grid in destinations)
+            {
+                var slot = grid.TryFindOneValidInventorySlot(item, false);
+                if (slot == null || slot.inventory != grid || slot.targetItem != null || slot.numTransfer < item.unitCount)
+                    continue;
+                int units = item.unitCount;
+                return slot.TryAcceptOnce(units) == units && item.parentInventory == grid;
+            }
+            return false;
+        }
+
+        private static bool TryDisassemble(GameItem gun)
+        {
+            if (EmporiumEntry.Instance == null)
+                return false;
+            var grids = new List<GameGridInventory>();
+            if (gun.parentInventory is GameGridInventory parent)
+                grids.Add(parent);
+            foreach (var node in GraphUtils.GetStoreSpillChain())
+                if (node is GameGridInventory grid && !grids.Contains(grid))
+                    grids.Add(grid);
+
+            var moved = new List<(GameItem item, GameInventory slot, GridShape shape, string uid)>();
+            var made = new List<GameItem>();
+            bool complete = false;
+            try
+            {
+                var children = gun.FindAllChildItems();
+                // Move descendants before the part that holds their slots.
+                children.Sort((a, b) =>
+                {
+                    int byParent = Depth(b).CompareTo(Depth(a));
+                    return byParent != 0 ? byParent : (Mounting.GetSlotUid(b)?.Length ?? 0).CompareTo(Mounting.GetSlotUid(a)?.Length ?? 0);
+                });
+                foreach (var child in children)
+                {
+                    var slot = child.parentInventory;
+                    if (slot == null || GeneralHelper.IsItemLocked(child))
+                        return false;
+                    moved.Add((child, slot, child.modifiedShape.Clone(), Mounting.GetSlotUid(child)));
+                    if (!slot.Expel(child) || !Place(child, grids))
+                        return false;
+                }
+                foreach (var pair in Materials(gun))
+                {
+                    if (!DirectoryMaster.Has<GameItem>(pair.Key))
+                        return false;
+                    for (int i = 0; i < pair.Value; i++)
+                    {
+                        GameItem material = DirectoryMaster.Item(pair.Key, true);
+                        if (material == null)
+                            return false;
+                        made.Add(material);
+                        if (!Place(material, grids))
+                            return false;
+                    }
+                }
+                if (gun.FindAllChildItems().Count != 0)
+                    return false;
+                gun.Destroy();
+                complete = true;
+                if (EmporiumAudioPlayer.Instance != null)
+                    EmporiumAudioPlayer.Instance.ratchet?.Play();
+                return true;
+            }
+            finally
+            {
+                if (!complete)
+                {
+                    foreach (var material in made)
+                        material.Destroy();
+                    for (int i = moved.Count - 1; i >= 0; --i)
+                    {
+                        var old = moved[i];
+                        if (old.item.parentInventory == old.slot)
+                            continue;
+                        old.item.parentInventory?.Expel(old.item);
+                        Mounting.SetSlotUid(old.item, old.uid);
+                        old.item.modifiedShape = old.shape;
+                        if (!old.slot.UncheckedAccept(old.item))
+                            GunsmithMod.Warn("could not restore attachment " + old.item.identifier);
+                    }
+                }
+            }
+        }
+
+        private static int Depth(GameItem item)
+        {
+            int depth = 0;
+            for (var p = item.parentInventory?.GetParentItem(); p != null; p = p.parentInventory?.GetParentItem())
+                depth++;
+            return depth;
+        }
+    }
+
 
     // GunHelper.DisassembleWeapon gives parts back only for the game's own guns; for this mod's guns it would only
     // destroy them.
@@ -505,6 +732,12 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(GameItem targetItem)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
+            if (Repair.LockedForDisassembly(targetItem))
+            {
+                Repair.ReportLocked();
+                return false;
+            }
             if (!Faults.IsModGun(targetItem))
                 return true;
             Repair.Disassemble(targetItem);
@@ -517,6 +750,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem sourceItem, GameItem targetItem, ref bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             RenderHandler.ColorPalette color;
             if (Repair.UseLine(sourceItem, targetItem, out color) != null)
                 __result = true;
@@ -528,6 +762,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(GameItem sourceItem, GameItem targetItem, RichTextBuilder customBuilder)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             RenderHandler.ColorPalette color;
             string line = Repair.UseLine(sourceItem, targetItem, out color);
             if (line == null)
@@ -545,6 +780,7 @@ namespace GunsmithExpansion
         // does not show it; the game's word for it (GunHelper.IDToString) and the calibre's name (GetCaliberName) are used.
         private static void Prefix(RichTextBuilder builder, GameItem item)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (item == null || !item.IsTag("ADV_GUN_TAG") || !item.IsTag("GUN_CALIBER_TAG"))
                 return;
             builder.Add(GunHelper.IDToString("GUN_CALIBER_TAG") + ": ", RenderHandler.ColorPalette.LightBlue);
@@ -553,6 +789,7 @@ namespace GunsmithExpansion
 
         private static void Postfix(RichTextBuilder builder, GameItem item)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Faults.AppendTooltip(builder, item);
             Workshop.AppendTooltip(builder, item);
             Stolen.AppendTooltip(builder, item);

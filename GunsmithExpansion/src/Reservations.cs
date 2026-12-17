@@ -34,6 +34,60 @@ namespace GunsmithExpansion
     // credits, 3 reputation lost, the tier of the gun by the weapon permit (RepairOrders.PickTier), only guns that have a printer chip.
     internal static class Reservations
     {
+        internal static Action<Reservation> OnReservationDefaulted = null;
+        internal static Action<GunOrderData, GameItem, StoreClient, int> OnGunOrderCompleted = null;
+        internal static Action<GameItem, StoreClient, int> OnCounterGunSold = null;
+        private static readonly ConditionalWeakTable<GunOrderData, object> settled =
+            new ConditionalWeakTable<GunOrderData, object>();
+
+        internal static bool IsSettled(GunOrderData order) => order != null && settled.TryGetValue(order, out _);
+
+        internal static void RestoreSettled(GunOrderData order)
+        {
+            if (!IsSettled(order)) settled.Add(order, new object());
+        }
+
+        internal static void CompleteSale(GunOrderData order, GameItem gun, StoreClient client)
+        {
+            if (order == null || order.isServiceOrder || client == null || client.gunOrderData != order ||
+                gun == null || !GeneralHelper.IsItemEffectivelyOwned(gun) || gun.IsTag(LincolnItems.QuestLoanTag) ||
+                settled.TryGetValue(order, out _))
+                return;
+
+            int credits = order.GetTotalReward(gun);
+            if (credits <= 0)
+                credits = order.GetCreditReward(gun);
+            if (credits <= 0)
+                return;
+            settled.Add(order, new object());
+
+            // The pickup pays only the balance. Keep the deposit in Lincoln's lifetime
+            // sales and leave the pickup and courier records visible to the handlers.
+            var pickup = PickupOf(order);
+            int sale = credits + (pickup != null ? Math.Max(0, pickup.Deposit) : 0);
+            try
+            {
+                Lincoln.AddGunSale(sale, pickup != null ? "reservation picked up" :
+                    Contracts.IsCourierOrder(order) ? "contract gun" : "gun order");
+            }
+            catch (Exception e)
+            {
+                GunsmithMod.Warn("Lincoln favor from an order: " + e.Message);
+            }
+            Workshop.OnOrderAccepted(order, gun);
+            Factions.OnOrderAccepted(order, client);
+            try
+            {
+                OnGunOrderCompleted?.Invoke(order, gun, client, sale);
+            }
+            catch (Exception e)
+            {
+                GunsmithMod.Warn("gun order callback: " + e.Message);
+            }
+            Contracts.OnOrderAccepted(order);
+            OnOrderAccepted(order);
+        }
+
         internal const int DepositPercent = 30;
         internal const int ReputationLoss = 3;
         internal const int ReturnPercent = 25;
@@ -541,6 +595,8 @@ namespace GunsmithExpansion
         private static void SettleFailure(Reservation reservation, string reason)
         {
             assigned.Remove(reservation.Id);
+            try { OnReservationDefaulted?.Invoke(reservation); }
+            catch (Exception e) { GunsmithMod.Warn("Reservation default callback: " + e.Message); }
             if (PlayerStore.Instance != null)
                 PlayerStore.Instance.ModCash(-reservation.Deposit, true);
             StoreReputation rep = !string.IsNullOrEmpty(reservation.Faction) ? StoreReputation.GetStoreReputation(reservation.Faction) : null;
@@ -856,19 +912,19 @@ namespace GunsmithExpansion
     [HarmonyPatch(typeof(NegociationUIManager), "LateUpdate")]
     internal static class ReservationPickupLayoutPatch
     {
-        private static void Postfix() { ReservationPickupLayout.Refresh(); }
+        private static void Postfix() { if (GunsmithMod.VanillaReplaceOnlyMode) return; ReservationPickupLayout.Refresh(); }
     }
 
     [HarmonyPatch(typeof(NegociationUIManager), nameof(NegociationUIManager.CloseUI))]
     internal static class ReservationPickupLayoutClosedPatch
     {
-        private static void Postfix() { ReservationPickupLayout.Restore(); }
+        private static void Postfix() { if (GunsmithMod.VanillaReplaceOnlyMode) return; ReservationPickupLayout.Restore(); }
     }
 
     [HarmonyPatch(typeof(DialogUIManager), nameof(DialogUIManager.EndConversation))]
     internal static class ReservationPickupLayoutEndedPatch
     {
-        private static void Postfix() { ReservationPickupLayout.Restore(); }
+        private static void Postfix() { if (GunsmithMod.VanillaReplaceOnlyMode) return; ReservationPickupLayout.Restore(); }
     }
 
     [HarmonyPatch(typeof(PlayerStore), "HandleFutureClientQueue")]
@@ -876,6 +932,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(PlayerStore __instance)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Appointments.CleanFuture(__instance, true);
         }
     }
@@ -886,11 +943,13 @@ namespace GunsmithExpansion
     {
         private static void Prefix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Reservations.OnGameLoading();
         }
 
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Appointments.CleanFuture(PlayerStore.Instance, false);
         }
     }
@@ -902,6 +961,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Reservations.RecoverMissingPickupsAfterLoad();
         }
     }
@@ -911,6 +971,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(StoreClient storeClient, ref bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (storeClient == null || Reservations.PickupOf(storeClient.gunOrderData) == null)
                 return true;
             __result = Reservations.BlockDismiss(storeClient);
@@ -923,6 +984,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(StoreClient storeClient, ref Dialogue __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (storeClient == null || Reservations.PickupOf(storeClient.gunOrderData) == null)
                 return true;
             if (NegociationUIManager.Instance != null)
@@ -937,21 +999,58 @@ namespace GunsmithExpansion
     {
         private static void Prefix(GunOrderData __instance)
         {
-            // first, while the reservation of a pickup is still there (Reservations.OnOrderAccepted removes it)
-            try
-            {
-                Lincoln.OnOrderAccepted(__instance);
-            }
-            catch (Exception e)
-            {
-                GunsmithMod.Warn("Lincoln favor from an order: " + e.Message);
-            }
-            Workshop.OnOrderAccepted(__instance);
-            Factions.OnOrderAccepted(__instance);
-            Contracts.OnOrderAccepted(__instance);
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
+            if (!__instance.isServiceOrder)
+                return;
             Certificates.OnRepairAccepted(__instance);
             RepairOrders.OnOrderAccepted(__instance);
             Reservations.OnOrderAccepted(__instance);
+        }
+
+        private static void Postfix(GunOrderData __instance, bool __runOriginal)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
+            if (!__runOriginal || __instance.isServiceOrder || __instance.isItemReward)
+                return;
+            StoreClient client = PlayerStore.Instance?.currentClientInstance?.GetClientBlueprint();
+            if (client?.gunOrderData == __instance)
+                Reservations.CompleteSale(__instance, GunOrderData.ResolveOrderGun(), client);
+        }
+    }
+
+    // Item-reward orders return early from OnOrderAccepted. Once BeginRewardPick
+    // succeeds the gun is committed and will be destroyed before the player picks
+    // goods. Taking goods or closing the picker never represents another sale.
+    [HarmonyPatch(typeof(GunOrderItemReward), nameof(GunOrderItemReward.BeginRewardPick))]
+    internal static class ItemRewardAcceptedPatch
+    {
+        private static void Postfix(StoreClient storeClient, GameItem gun, Dialogue __result, bool __runOriginal)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
+            var order = storeClient?.gunOrderData;
+            if (__runOriginal && __result != null && order != null && order.isItemReward && order.isRewardPickOpen)
+                Reservations.CompleteSale(order, gun, storeClient);
+        }
+    }
+
+    // Lincoln's own OnItemBought patch accounts for loyalty at the counter.
+    [HarmonyPatch(typeof(StoreClient), nameof(StoreClient.OnItemBought))]
+    internal static class CounterGunSalePatch
+    {
+        private static void Postfix(StoreClient __instance, GameItem item, int cost, bool __runOriginal)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
+            if (!__runOriginal || item == null || cost <= 0 || !item.IsGameItemType("FIREARM")
+                || item.IsTag(LincolnItems.QuestLoanTag) || !GeneralHelper.IsItemEffectivelyOwned(item))
+                return;
+            try
+            {
+                Reservations.OnCounterGunSold?.Invoke(item, __instance, cost);
+            }
+            catch (Exception e)
+            {
+                GunsmithMod.Warn("counter gun sale callback: " + e.Message);
+            }
         }
     }
 
@@ -962,6 +1061,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient storeClient, Dialogue __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (storeClient == null || !Reservations.IsPleased(storeClient.gunOrderData))
                 return;
             Dialogue first = __result ?? storeClient.acceptDealDialogue;
@@ -975,6 +1075,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GunOrderData __instance, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Reservations.Reservation r = Reservations.PickupOf(__instance);
             if (r != null)
                 __result = Reservations.Due(r);
@@ -986,6 +1087,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Reservations.OnNight();
         }
     }

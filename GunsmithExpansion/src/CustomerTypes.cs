@@ -142,6 +142,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(GunOrderData __instance, GameItem gun, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             GunOrderRequirement row = CustomerTypes.FloorRow(__instance);
             if (row == null)
                 return true;
@@ -157,6 +158,11 @@ namespace GunsmithExpansion
     {
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode)
+            {
+                foreach (var original in instructions) yield return original;
+                yield break;
+            }
             var baseReward = AccessTools.DeclaredMethod(typeof(GunOrderData), nameof(GunOrderData.GetBaseReward));
             foreach (CodeInstruction instruction in instructions)
             {

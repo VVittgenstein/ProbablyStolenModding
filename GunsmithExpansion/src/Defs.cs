@@ -1,8 +1,6 @@
 namespace GunsmithExpansion
 {
-    // Which mod slots a gun opens. Long guns get the slots of the game's SMG and shotgun (stock, rail, barrel,
-    // magazine, underbarrel, three special slots); pistols lose the stock and one special slot; revolvers, antiques,
-    // the heavy machine gun and the grenade launchers take no mods, like the game's revolver.
+    // Legacy order and cabinet classification. Slot layout is defined by HostDef.
     internal enum Slots
     {
         None,
@@ -38,6 +36,18 @@ namespace GunsmithExpansion
         internal string DescZh;
         internal string DescEn;
         internal string DescRu;
+
+        internal static GunDef FromHost(G009Data.HostDef h)
+        {
+            string nameZh = G009Texts.ChineseWeaponName(h.ItemId, h.NameZh);
+            string nameEn = G009Texts.EnglishWeaponName(h.ItemId, h.NameEn);
+            string className = h.ClassCode == "CLASS_01" ? "中间威力步枪" : h.WeaponClass;
+            Slots slots = !h.Moddable || h.IsAddOn2077 ? Slots.None :
+                className == "手枪" || h.ClassCode == "CLASS_05" ? Slots.Pistol : Slots.Long;
+            return new GunDef(h.ItemId, h.Code, h.TierLabel, className, nameZh, nameEn, h.Maker,
+                h.Value, h.ContrabandTier, h.ProductLine, h.Caliber, h.Repairability, slots, h.Heavy, h.Antique,
+                h.IntegralSuppressed, (int[])h.BareStats.Clone(), h.GridCols + "x" + h.GridRows, h.IsAddOn2077);
+        }
 
         internal GunDef(string id, string code, string tier, string className, string nameZh, string nameEn, string maker,
             int value, int contraband, string line, int caliber, int repairability, Slots slots, bool heavy, bool antique,
@@ -79,6 +89,21 @@ namespace GunsmithExpansion
         internal readonly int Caliber;
         internal readonly int[] Stats;
         internal readonly string Size;
+
+        internal readonly int[] FlatStats;
+        internal readonly int Contraband;
+        internal readonly int SuppressorLevel;
+
+        internal ModDef(G009Data.AccessoryDef a)
+            : this(a.ItemId, a.Code, a.CategoryZh,
+                G009Texts.ChineseAccessoryName(a.ItemId, a.NameZh),
+                G009Texts.EnglishAccessoryName(a.ItemId, a.NameEn), a.VanillaSlot, a.Value,
+                a.Caliber, (int[])a.PctStats.Clone(), a.GridCols + "x" + a.GridRows)
+        {
+            FlatStats = (int[])a.FlatStats.Clone();
+            Contraband = a.ContrabandTier;
+            SuppressorLevel = a.SuppressorLevel;
+        }
 
         internal ModDef(string id, string code, string category, string nameZh, string nameEn, string slot, int value,
             int caliber, int[] stats, string size)

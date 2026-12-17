@@ -19,6 +19,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__result != null)
                 __result.SetWholesale(-Wholesale.ThiefPercent);
         }
@@ -36,6 +37,7 @@ namespace GunsmithExpansion
 
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__result != null)
                 __result.SetWholesale(-Wholesale.GunSellerPercent);
         }

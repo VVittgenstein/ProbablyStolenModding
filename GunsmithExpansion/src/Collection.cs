@@ -58,6 +58,8 @@ namespace GunsmithExpansion
             var list = new List<GunDef>();
             foreach (GunDef d in Catalog.Guns)
             {
+                if (!Catalog.CollectorValues.ContainsKey(d.Id))
+                    continue;
                 if (t.Classes != null ? Array.IndexOf(t.Classes, d.ClassName) >= 0 : Array.IndexOf(t.Models, d.Id) >= 0)
                     list.Add(d);
             }
@@ -83,7 +85,7 @@ namespace GunsmithExpansion
             int market = GunOrderData.GetMarketPrice(gun);
             GunDef d = gun != null ? RepairOrders.Find(gun.identifier) : null;
             int collector;
-            if (d != null && d.Antique && d.Value > 0 && Catalog.CollectorValues.TryGetValue(d.Id, out collector))
+            if (d != null && d.Value > 0 && Catalog.CollectorValues.TryGetValue(d.Id, out collector))
                 market = (int)Math.Round(market * (double)collector / d.Value);
             return market + UnityEngine.Mathf.RoundToInt(market * 50 / 100f);
         }
@@ -151,6 +153,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GunOrderData __instance, GameItem gun, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (gun != null && !__instance.isBestOrder && Collection.IsCollectionOrder(__instance))
                 __result += Collection.Pay(gun) - __instance.GetBaseReward();
         }

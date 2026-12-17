@@ -3,15 +3,10 @@ using System.Collections.Generic;
 
 namespace GunsmithExpansion
 {
-    // The phone pages of this mod whose choices are paged: the lists of 3955 (LincolnPhone) and the kinds of the retired
-    // gunsmith's gun boxes on 4867 (BlindBoxes). A page holds as many choices as fit the game area (PhoneChoices.PageCapacity) and
-    // is filled again when that number has changed by the time the game shows it (PhoneChoiceLayoutPatch, Phone.PrepareChoicePage).
-    // Until T-013 this was the retired gunsmith's catalog alone (Phone.ShowMenu); the catalog went to Lincoln Arms (final-strategy 300).
+    // Shared dialogue actions and the retired gunsmith's paged lists.
     internal static class PhoneMenus
     {
         // One choice of a list: the player's line and what picking it does with that line (it sets the reply on line.NextDialogue()).
-        // MakeLabel gives the line when it is first needed: a good's price is read by making its item (LincolnGoods.Price), so only the
-        // goods of the pages shown are made.
         internal sealed class Entry
         {
             private string label;
@@ -75,6 +70,7 @@ namespace GunsmithExpansion
         // A choice with the game's money icon, as the game's phone suppliers have.
         internal static void AddChoice(Dialogue page, string label, Action<Dialogue> pick, Func<bool> enabled = null)
         {
+            if (!G009UISystems.Active || page == null) return;
             Dialogue line = Line(label);
             page.AddChoice(DirectoryMaster.Item("$", true), "", "", line, () => pick(line), enabled);
         }

@@ -16,6 +16,19 @@ namespace GunsmithExpansion
     internal static class Faults
     {
         internal const string FaultsTag = "GSE_FAULTS";
+        internal const string ShopRepairedTag = "GSE_SHOP_REPAIRED_TAG";
+
+        internal static bool AllFixed(GameItem gun)
+        {
+            var faults = Get(gun);
+            if (faults.Count == 0)
+                return false;
+            foreach (FaultState state in faults.Values)
+                if (state != FaultState.Fixed)
+                    return false;
+            return true;
+        }
+
         internal const string SurfaceCheckedTag = "GSE_SURFACE_CHECKED";
         internal const string InternalCheckedTag = "GSE_INTERNAL_CHECKED";
         // Which of the two cleaning items an emergency cleaning used (item 8; Repair.Cleaning, RepairOrders.FaultPay). A gun cleaned in an emergency before 0.7 has neither.
@@ -25,7 +38,12 @@ namespace GunsmithExpansion
 
         internal static bool IsModGun(GameItem item)
         {
-            return item != null && item.identifier != null && item.identifier.StartsWith("gse_w", StringComparison.Ordinal);
+            string id = item?.identifier;
+            if (string.IsNullOrEmpty(id) || !id.StartsWith("gse_", StringComparison.Ordinal))
+                return false;
+            if (G009Data.TryGetHost(id, out var host))
+                return host.IsFirearm;
+            return id.StartsWith("gse_w", StringComparison.Ordinal);
         }
 
         internal static bool IsSurface(Fault f)
@@ -254,6 +272,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(ItemFeature __instance, ref string __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (!__instance.IsCategory(Faults.ValueFeatureCategory))
                 return true;
             __result = __instance.GetActualDisplay() + " (" + __instance.GetActualValueModifier() + "%)";

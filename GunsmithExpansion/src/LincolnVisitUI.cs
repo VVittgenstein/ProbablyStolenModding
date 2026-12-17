@@ -2,6 +2,7 @@ using System;
 using HarmonyLib;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace GunsmithExpansion
 {
@@ -27,6 +28,98 @@ namespace GunsmithExpansion
         private static string lastFavorText;
         private static float nextFavorRefresh;
 
+        private static GameObject taskRoot;
+        private static TextMeshProUGUI taskLabel;
+
+        internal static void AttachTasks()
+        {
+            if (!G009UISystems.Active || !LincolnShop.Here() || taskRoot != null) return;
+            GameObject parent = MapUIManager.Instance?.UIUpgradeMerchantPanel;
+            Transform original = parent == null ? null : parent.transform.Find("ReturnButton");
+            if (original == null) return;
+            // Offset the host to the left so both controls keep their native center anchors.
+            var root = (RectTransform)new GameObject("LincolnQuestActions", typeof(RectTransform)).transform;
+            taskRoot = root.gameObject;
+            root.SetParent(parent.transform, false);
+            root.anchorMin = Vector2.zero;
+            root.anchorMax = Vector2.one;
+            root.sizeDelta = Vector2.zero;
+            root.anchoredPosition = new Vector2(-194f, 0f);
+            var rect = (RectTransform)new GameObject("LincolnQuests", typeof(RectTransform)).transform;
+            rect.SetParent(root, false);
+            rect.sizeDelta = new Vector2(230, 40);
+            rect.anchoredPosition = new Vector2(801f, -461.1f);
+            Image image = rect.gameObject.AddComponent<Image>();
+            image.sprite = original.GetComponent<Image>()?.sprite ?? MachineryStyle.ButtonNormal;
+            image.type = Image.Type.Sliced;
+            Button button = rect.gameObject.AddComponent<Button>();
+            button.targetGraphic = image;
+            button.onClick.AddListener(() => { if (LincolnShop.Here()) LincolnWildUI.OpenQuests(); });
+            taskLabel = new GameObject("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+            var text = taskLabel.rectTransform;
+            text.SetParent(rect, false);
+            text.anchorMin = Vector2.zero;
+            text.anchorMax = Vector2.one;
+            text.offsetMin = new Vector2(10, 8);
+            text.offsetMax = new Vector2(-10, -8);
+            taskLabel.alignment = TextAlignmentOptions.Center;
+            taskLabel.raycastTarget = false;
+            RefreshLanguage();
+        }
+
+        // Both the night shop and the workmat use the merchant panel's return control.
+        internal static void StyleReturnButton(Button button, TextMeshProUGUI label)
+        {
+            var map = MapUIManager.Instance;
+            var panel = map != null ? map.UIUpgradeMerchantPanel : null;
+            var original = panel != null ? panel.transform.Find("ReturnButton") : null;
+            var source = original != null ? original.GetComponentInChildren<TMP_Text>(true) : null;
+            var native = original != null ? original.GetComponent<Button>() : null;
+            if (native != null)
+            {
+                button.transition = native.transition;
+                button.spriteState = native.spriteState;
+                var image = native.targetGraphic as Image;
+                if (image != null && button.targetGraphic is Image face)
+                {
+                    face.sprite = image.sprite;
+                    face.type = image.type;
+                    face.pixelsPerUnitMultiplier = image.pixelsPerUnitMultiplier;
+                }
+            }
+            var localizer = source != null ? source.GetComponent<TMPLocalizer>() : null;
+            var role = localizer != null ? localizer.fontRole : FontLoader.FontRole.Lubrifont;
+            var loader = FontLoader.Instance;
+            var asset = loader != null ? loader.GetFontByRole(role, ModHelper.GetCurrentLocale()) : null;
+            if (asset == null && source != null) asset = source.font;
+            if (asset != null) label.font = asset;
+            if (source != null && source.font == label.font && source.fontSharedMaterial != null)
+                label.fontSharedMaterial = source.fontSharedMaterial;
+            label.color = source != null ? source.color : (Color)new Color32(138, 191, 187, 255);
+            label.fontStyle = source != null ? source.fontStyle : FontStyles.Normal;
+            label.fontSize = source != null ? source.fontSize : 21f;
+            label.fontSizeMin = source != null ? source.fontSizeMin : 12f;
+            label.fontSizeMax = source != null ? source.fontSizeMax : 24f;
+            label.enableAutoSizing = source == null || source.enableAutoSizing;
+            label.characterSpacing = source != null ? source.characterSpacing : 0f;
+            if (source != null)
+            {
+                label.rectTransform.offsetMin = source.rectTransform.offsetMin;
+                label.rectTransform.offsetMax = source.rectTransform.offsetMax;
+            }
+            var colors = button.GetComponent<ButtonTextColor>();
+            if (colors == null) colors = button.gameObject.AddComponent<ButtonTextColor>();
+            colors.text = label;
+        }
+
+        internal static void RefreshLanguage()
+        {
+            if (taskLabel == null) return;
+            StyleReturnButton(taskLabel.transform.parent.GetComponent<Button>(), taskLabel);
+            taskLabel.text = G009Texts.UI("quests");
+            nextFavorRefresh = 0;
+        }
+
         internal static void Begin()
         {
             Restore();
@@ -35,6 +128,7 @@ namespace GunsmithExpansion
             layoutWarned = false;
             try
             {
+                AttachTasks();
                 EnsureTablets();
                 RememberName(DialogUIManager.Instance);
                 Canvas.willRenderCanvases -= BeforeCanvasRender;
@@ -264,8 +358,7 @@ namespace GunsmithExpansion
 
         private static string FavorSummary()
         {
-            return string.Format(Text.Pick("好感度 Lv.{0} | 折扣 {1}%", "Favor Lv.{0} | Discount {1}%"),
-                Lincoln.Level(), Lincoln.Discount());
+            return LincolnTexts.Status() + " · " + LincolnTexts.Restock() + " · " + LincolnTexts.Quota();
         }
 
         internal static void AddSellingStatus(StoreClient client, NegotiationTabletFrame frame)
@@ -340,6 +433,8 @@ namespace GunsmithExpansion
 
         internal static void Restore()
         {
+            DestroyOwned(ref taskRoot);
+            taskLabel = null;
             Canvas.willRenderCanvases -= BeforeCanvasRender;
             try
             {
@@ -371,6 +466,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient storeClient, NegotiationTabletFrame ___frame)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 LincolnVisitUI.AddSellingStatus(storeClient, ___frame);

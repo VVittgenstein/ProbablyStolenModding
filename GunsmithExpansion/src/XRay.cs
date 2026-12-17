@@ -46,6 +46,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 XRay.OfferAtJackson();
@@ -62,6 +63,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             XRay.SetPicture(__result);
         }
     }

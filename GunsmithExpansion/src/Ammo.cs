@@ -4,30 +4,8 @@ using HarmonyLib;
 
 namespace GunsmithExpansion
 {
-    // Ammunition of the calibre families this mod's guns need (final-strategy 29, 31, 36). The game has .22 rounds
-    // (small_pistol_ammo) and 10 mm rounds (heavy_pistol_ammo); this mod adds 12 gauge shells, intermediate rifle
-    // rounds (5.56), full-power rifle rounds (7.62), heavy rounds (.50 class), 40 mm grenades and .45 rounds (VVittgenstein
-    // 2026-11-05 13:59, current/008 quote 4 point 25: the game's revolver and nine of this mod's guns take .45 and neither
-    // the game nor the mod had the rounds; picture current/008 unit U151). Like the game's they
-    // are AMMUNITION items with the gun calibre tag, so the game's buyers who ask for ammunition for the gun they have
-    // just bought take them (StoreClientListGun.CreateDeliveryFollowUp, GunHelper.IsAmmunitionOfCaliber). An item is
-    // registered only when its picture is in the mod (Textures/Items/<picture>.png, current/005 unit U43). The game's
-    // lower level gunsmith sells the families the store's firearm permit covers next to his pistol rounds; thieves
-    // bring heavy rounds and grenades; security and evidence crates hold some. From the second permit on the gunsmith sign's
-    // customers may come for a batch of one family (ammunition orders; until 0.6.2, 10% of the game's lower level and mercenary gun buyers). The reloader of final-strategy 36 is in
-    // src/Reloader.cs (0.5.8).
-    // Values and contraband levels follow the game's rounds (VVittgenstein 2026-11-02, current/005 quote 50; tools/gen_catalog.py
-    // writes them to Catalog.Ammo): the value grows with the mean firepower of the guns of the calibre along the line
-    // through the game's .22 and 10 mm rounds and by 6 for each contraband level above 1, as the game's rounds do
-    // (VVittgenstein 2026-11-02, quote 55: the rarer and the more forbidden, the dearer); 40 mm grenades start from the game's
-    // flashbang; the level is one below the lowest level of the guns of the calibre, at least 1. Heavy rounds and 40 mm grenades are black market
-    // only (the design draft lists them as ordered or black market only): the lower level gunsmith does not sell them.
-    // Agent's decisions: who sells how many, the size of the ammunition orders.
-    // What a buyer asks for (item 90; VVittgenstein 2026-11-06 16:34, current/008 quote 51; Steam comment of 玄九丸). The game's buyer who asks for rounds after his gun does not look at what the store holds (StoreClientListGun.CreateDeliveryFollowUp, game 1.0.0.12), so a buyer asks only for a
-    // family of the player's level that can be got (VVittgenstein 2026-11-07 17:04, current/T-006 quote 11; Asked): the family's contraband level is not above the
-    // store's highest weapon permit (VVittgenstein 2026-11-07 17:26, quote 14), and the mod or the game gives a way to get it (VVittgenstein 2026-11-07 17:10, quote 12), which every family
-    // registered here has: the game's lower level gunsmith, thieves, crates and the reloader's dies above. The same holds for this mod's families when the game's buyer asks after his gun
-    // (AmmoFollowUpPatch); the game's own rounds are left as they are.
+    // Only the five mod calibers need factories. The stock pools also use the game's
+    // three shotgun variants, with a single caliber-based request for bulk buyers.
     internal static class Ammo
     {
         internal const int VendorPercent = 50;
@@ -44,21 +22,22 @@ namespace GunsmithExpansion
             internal string NameZh;
             internal string NameEn;
             internal bool BlackMarket;
+            internal int VanillaValue;
+            internal int VanillaLevel;
 
             internal int Value
             {
-                get { return Catalog.Ammo[Caliber][0]; }
+                get { return Caliber == 12 ? VanillaValue : Catalog.Ammo[Caliber][0]; }
             }
 
             internal int Contraband
             {
-                get { return Catalog.Ammo[Caliber][1]; }
+                get { return Caliber == 12 ? VanillaLevel : Catalog.Ammo[Caliber][1]; }
             }
         }
 
         internal static readonly Family[] Families =
         {
-            new Family { Id = "gse_ammo_12", Picture = "ammo_12", Caliber = 12, NameZh = "12 号霰弹", NameEn = "12-gauge shells" },
             new Family { Id = "gse_ammo_556", Picture = "ammo_556", Caliber = 556, NameZh = "中间威力步枪弹", NameEn = "Intermediate rifle rounds" },
             new Family { Id = "gse_ammo_762", Picture = "ammo_762", Caliber = 762, NameZh = "全威力步枪弹", NameEn = "Full-power rifle rounds" },
             new Family { Id = "gse_ammo_50", Picture = "ammo_50", Caliber = 50, NameZh = "重型弹", NameEn = "Heavy rounds", BlackMarket = true },
@@ -66,8 +45,25 @@ namespace GunsmithExpansion
             new Family { Id = "gse_ammo_45", Picture = "ammo_45", Caliber = 45, NameZh = ".45 手枪弹", NameEn = ".45 rounds" },
         };
 
+        private static Family Shell(string id, int value, int level)
+        {
+            return new Family
+            {
+                Id = id, Caliber = 12, VanillaValue = value, VanillaLevel = level,
+                NameZh = "12 号霰弹", NameEn = "12-gauge shells",
+            };
+        }
+
+        internal static readonly List<Family> StockFamilies = new List<Family>(Families)
+        {
+            Shell("shotgun_ammo", 40, 1),
+            Shell("shotgun_ammo_p", 46, 2),
+            Shell("shotgun_ammo_nl", 34, 0),
+        };
+
         internal static void Register(ModItemDirectory directory)
         {
+            registered.Clear();
             foreach (Family family in Families)
             {
                 Family f = family;
@@ -81,7 +77,7 @@ namespace GunsmithExpansion
 
         internal static bool IsRegistered(Family f)
         {
-            return registered.Contains(f.Id);
+            return f.Caliber == 12 ? DirectoryMaster.Has<GameItem>(f.Id) : registered.Contains(f.Id);
         }
 
         // Built like the game's GunsItemDirectory.SmallPistolRound, ammunition type tag included (the game's
@@ -90,7 +86,6 @@ namespace GunsmithExpansion
         {
             GameItem item = directory.Empty().SetSpriteAndShapeFromMod(GunsmithMod.ModId, f.Picture);
             item.name = Text.Pick(f.NameZh, f.NameEn);
-            // the game's own calibre names, which for 12 gauge already ends in 口径
             item.shortDescription = string.Format(Text.Pick("适用口径：{0}。", "Caliber: {0}."), GunHelper.GetCaliberName(f.Caliber));
             item.SetValue(f.Value);
             ContrabandHelper.InitContrabandItem(item, f.Contraband);
@@ -114,7 +109,7 @@ namespace GunsmithExpansion
         private static List<Family> Available(Func<Family, bool> which)
         {
             var list = new List<Family>();
-            foreach (Family f in Families)
+            foreach (Family f in StockFamilies)
             {
                 if (IsRegistered(f) && which(f))
                     list.Add(f);
@@ -176,11 +171,11 @@ namespace GunsmithExpansion
             }
         }
 
-        // The families a buyer asks for (item 90, at the head of this class): of the registered families, those whose contraband level is not above the store's highest weapon permit.
+        // The sign asks for a caliber. All three native variants satisfy a single request.
         internal static List<Family> Asked()
         {
             int top = PermitTop();
-            return Available(f => f.Contraband <= top);
+            return Available(f => f.Contraband <= top && (f.Caliber != 12 || f.Id == "shotgun_ammo"));
         }
 
         // A task of the gunsmith sign's customers (GunsmithSign.CreateCustomer), from the second firearm permit on: a batch of one family, as a lower
@@ -236,28 +231,41 @@ namespace GunsmithExpansion
         }
     }
 
-    // The game's buyer who, having got his gun, asks for rounds for it (StoreClientListGun.CreateDeliveryFollowUp): he asks only when the gun's calibre tag holds a number. For a family of this
-    // mod above the store's level (item 90, Ammo.Asked) the number is 0 while the game decides, and he may still ask for the game's other things.
-    [HarmonyPatch(typeof(StoreClientListGun), nameof(StoreClientListGun.CreateDeliveryFollowUp))]
+    // Both CreateDeliveryFollowUp and the physical reward picker roll here. Filter the
+    // result before it is applied or saved, leaving the gun and any launcher caliber intact.
+    [HarmonyPatch(typeof(StoreClientListGun), nameof(StoreClientListGun.RollDeliveryFollowUp))]
     internal static class AmmoFollowUpPatch
     {
-        private static void Prefix(GameItem gun, out int __state)
+        private static bool Blocked(int caliber, int permit)
         {
-            __state = 0;
-            if (gun == null || !gun.IsTag("GUN_CALIBER_TAG"))
-                return;
-            int caliber = gun.GetTagReadonly("GUN_CALIBER_TAG").GetInt();
             Ammo.Family family = Array.Find(Ammo.Families, f => f.Caliber == caliber);
-            if (family == null || !Ammo.IsRegistered(family) || Ammo.Asked().Contains(family))
-                return;
-            __state = caliber;
-            gun.ModifyTag("GUN_CALIBER_TAG", state => state.SetInt(0), false);
+            return family != null && family.Contraband > permit;
         }
 
-        private static void Finalizer(GameItem gun, int __state)
+        private static void Postfix(ref StoreClientListGun.DeliveryFollowUp __result)
         {
-            if (__state != 0)
-                gun.ModifyTag("GUN_CALIBER_TAG", state => state.SetInt(__state), false);
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
+            if (__result != null && __result.wantsAmmo)
+                Filter(ref __result, Ammo.PermitTop());
+        }
+
+        internal static void Filter(ref StoreClientListGun.DeliveryFollowUp roll, int permit)
+        {
+            roll.modCalibers?.RemoveAll(caliber => Blocked(caliber, permit));
+            if (!Blocked(roll.caliber, permit))
+                return;
+            if (roll.modCalibers != null && roll.modCalibers.Count > 0)
+            {
+                roll.caliber = roll.modCalibers[0];
+                roll.modCalibers.RemoveAt(0);
+                return;
+            }
+            roll.caliber = 0;
+            roll.wantsAmmo = false;
+            roll.budget = (roll.wantsMelee ? StoreClientListGun.GetMeleeBudget(roll.tier) : 0)
+                + (roll.wantsMunition ? StoreClientListGun.GetMunitionBudget(roll.tier) : 0);
+            if (!roll.wantsMelee && !roll.wantsMunition)
+                roll = null;
         }
     }
 
@@ -266,6 +274,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Ammo.StockVendor(__result);
         }
     }
@@ -275,6 +284,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Ammo.StockThief(__result);
         }
     }

@@ -35,9 +35,7 @@ namespace GunsmithExpansion
                 Items.Base(Stats[4]), Items.Base(Stats[5]));
             item.SetGameItemType("MAKESHIFT");
             GunModHelper.AllowOnlyWeapon(Fittings.GameMods[VanillaMods.MakeshiftSuppressor], item);
-            GameItem game = DirectoryMaster.Item(VanillaMods.MakeshiftSuppressor, false);
-            item.parentItemSpriteModifierForItemFunc = game.parentItemSpriteModifierForItemFunc;
-            item.parentItemShapeModifierForItemFunc = game.parentItemShapeModifierForItemFunc;
+            Mounting.Bind(item, "VAN_silencer_makeshift");
             return item;
         }
 

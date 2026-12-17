@@ -67,8 +67,8 @@ namespace GunsmithExpansion
 
         internal static readonly Pack[] MaterialPacks =
         {
-            new Pack { Id = "gse_phone_gun_parts", Permit = 1, NormalPrice = 185, Items = Repeat("gun_part", 6) },
-            new Pack { Id = "gse_phone_repair_pack", Permit = 1, NormalPrice = 265, Items = Join(Repeat("nuts_metal", 2), Repeat("wire", 2),
+            new Pack { Id = "gse_phone_gun_parts", Permit = 0, NormalPrice = 185, Items = Repeat("gun_part", 6) },
+            new Pack { Id = "gse_phone_repair_pack", Permit = 0, NormalPrice = 265, Items = Join(Repeat("nuts_metal", 2), Repeat("wire", 2),
                 Repeat("scrap_metal", 4), Repeat("gun_part", 2), Repeat("rubbing_alcohol", 2)) },
             new Pack { Id = "gse_phone_ingots", Permit = 2, NormalPrice = 355, Items = Repeat("metal_ingot", 6) },
             new Pack { Id = "gse_phone_high_ingots", Permit = 3, NormalPrice = 600, Items = Repeat("metal_ingot@" + HighPurity, 8) },
@@ -121,7 +121,7 @@ namespace GunsmithExpansion
             var parts = new List<string>();
             foreach (KeyValuePair<string, int> c in counts)
                 parts.Add(ItemName(c.Key) + " ×" + c.Value.ToString(CultureInfo.InvariantCulture));
-            string list = string.Join(Text.Pick("、", ", "), parts.ToArray());
+            string list = string.Join(Text.Cjk() ? "、" : ", ", parts.ToArray());
             return counts.Count > 1 ? string.Format(Text.Pick("修枪材料包（{0}）", "Gun repair pack ({0})"), list) : list;
         }
 
@@ -133,7 +133,7 @@ namespace GunsmithExpansion
                 case "gse_phone_repair_pack": return Text.Pick("修枪材料包", "Gun repair pack");
                 case "gse_phone_ingots": return Text.Pick("金属锭包", "Metal ingot pack");
                 case "gse_phone_high_ingots": return Text.Pick("高纯度金属锭包", "High-purity metal ingot pack");
-                default: return pack.Id;
+                default: return LincolnTexts.ShopName.Get();
             }
         }
 
@@ -141,10 +141,7 @@ namespace GunsmithExpansion
         {
             string id = orderId, purity = null;
             SplitOrderId(orderId, out id, out purity);
-            GameItem blueprint = DirectoryMaster.Item(id, false);
-            string name = blueprint != null ? blueprint.name : id;
-            if (blueprint != null)
-                blueprint.Destroy();
+            string name = LincolnGoods.DisplayName(id);
             return purity == HighPurity ? string.Format(Text.Pick("高纯度{0}", "High purity {0}"), name) : name;
         }
 
@@ -163,12 +160,14 @@ namespace GunsmithExpansion
 
         internal static void Register()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             PhoneClientList.DialogFuncs[DialogFuncId] = BlindBoxes.Call;
             StoreClientListDict.storeClientDict[CourierId] = CreateCourier;
         }
 
         internal static void OnGameLoaded()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (PlayerStore.HasInstance && Given())
                 EnsureContact();
         }
@@ -186,6 +185,7 @@ namespace GunsmithExpansion
         // His greeting on the visit that gives the number gets one more sentence (the dialogue draft's 7-1, first row).
         internal static void AttachIntro(StoreClient client)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Dialogue d = client != null ? client.mainDialogue : null;
             if (d == null || Given())
                 return;
@@ -195,6 +195,7 @@ namespace GunsmithExpansion
 
         internal static void Give()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (PlayerStore.Instance == null)
                 return;
             EnsureContact();
@@ -207,6 +208,7 @@ namespace GunsmithExpansion
         // number he gives counts as dialed.
         internal static void EnsureContact()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Dictionary<long, StorePhoneClient> book = PlayerStore.Instance.PhoneClientDict;
             if (book == null)
                 return;
@@ -308,6 +310,7 @@ namespace GunsmithExpansion
         // Each night (StorePhoneClient.OnEndDay, from PlayerStore.EndNight).
         internal static void OnNight()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             List<Order> orders = Orders();
             if (orders.Count == 0)
                 return;
@@ -383,6 +386,7 @@ namespace GunsmithExpansion
         {
             string itemId, purity;
             SplitOrderId(orderId, out itemId, out purity);
+            if (G009Data.TryGetRetiredItem(itemId, out _) || !DirectoryMaster.Has<GameItem>(itemId)) return null;
             GameItem item = DirectoryMaster.Item(itemId, true);
             if (item != null && purity != null)
                 IngotPurityHelper.SetPurity(item, purity);
@@ -489,6 +493,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(DialoguePhoneUIManager __instance)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (Phone.IsMenuPage(__instance.currentDialog))
             {
                 Phone.EnsureChoiceBubbles();
@@ -498,6 +503,7 @@ namespace GunsmithExpansion
         }
         private static void Postfix(DialoguePhoneUIManager __instance)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Phone.ArrangeChoiceBubbles(__instance);
         }
     }
@@ -509,6 +515,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (DialoguePhoneUIManager.Instance != null)
                 PhoneChoices.Refresh(DialoguePhoneUIManager.Instance);
         }
@@ -519,6 +526,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Phone.OnNight();
         }
     }

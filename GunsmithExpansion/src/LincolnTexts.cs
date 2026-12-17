@@ -1,10 +1,8 @@
+using System.Collections.Generic;
+using static GunsmithExpansion.G009UISystems;
+
 namespace GunsmithExpansion
 {
-    // The lines and short texts of T-013 (final-strategy 332, 358): the Chinese is the final text of
-    // review/2026-11-21/t013-dialogues.md, word for word without the 「」 marks the draft quotes its lines with; {位置} and the
-    // like became {0}. The English is the Agent's translation (current/T-013 2026-11-22 04:15, the Agent's arrangement 4); the
-    // Russian, French and Japanese are looked up by the English (Text.Pick, data/texts-*.tsv). Arrays by level are indexed by
-    // the favor level, 0 to 4; a line for a range of levels is repeated.
     internal static class LincolnTexts
     {
         internal sealed class Line
@@ -208,357 +206,50 @@ namespace GunsmithExpansion
             },
         };
 
-        // 4-2: one of these when the player comes in.
-        internal static readonly Line[][] YuriGreeting =
-        {
-            new[]
-            {
-                L("来了。架子上有现货", "You're here. The shelves are stocked."),
-                L("新面孔，规矩你懂，不讲价。", "New face. You know the rule: no haggling."),
-            },
-            new[]
-            {
-                L("又见面了。新一批二档货刚上墙，自己看。", "Here again. A new batch of Restricted II goods just went up on the wall. Have a look."),
-                L("来得正好，刚拆了几箱改件和消音器。", "Good timing. I just unpacked a few crates of parts and suppressors."),
-                L("随便看。白天走不开的话，打电话也是一样。", "Look around. If you can't get away in the daytime, a phone call works too."),
-            },
-            new[]
-            {
-                L("熟客来了。刚擦出来几把品相干净的家伙。", "A familiar face. I just cleaned up a few pieces in fine shape."),
-                L("你要的军规货今天备齐了。", "The military-grade goods you want are all in today."),
-                L("看你气色不错，最近店里单子没少接吧。", "You look well. Plenty of orders at your shop lately, I take it."),
-            },
-            new[]
-            {
-                L("老朋友来了。今天到了几把原厂油封的新枪，自己看。", "Old friend. A few new guns came in today, still in factory grease. Take a look."),
-                L("歇口气，看上什么尽管往台面上拿。", "Catch your breath. Whatever you like, take it to the counter."),
-                L("最近巡逻队在查货运通道，好东西趁早备下。", "The patrols are checking the freight passages lately. Stock up on the good stuff while you can."),
-            },
-            new[]
-            {
-                L("来了，老搭档。整面墙最好的货都在这儿了。", "Here you are, partner. The best goods are all on this wall."),
-                L("就猜到你今晚会过来。里间刚清出一批尖货，随便挑。", "I figured you'd come tonight. I just cleared a batch of prime goods out of the back room. Take your pick."),
-                L("自己人不用客套。", "No need for formalities between us."),
-            },
-        };
 
-        // 4-3: one of these after 22 seconds without a new line.
-        internal static readonly Line[][] YuriIdle =
-        {
-            new[]
-            {
-                L("好铁不等人，看准了型号就下手。", "Good steel doesn't wait. Once you've settled on a model, take it."),
-                L("修枪耗材、打印芯片和整枪都有现货，缺什么自己挑。", "Repair supplies, printer chips and whole guns are all in stock. Pick what you need."),
-            },
-            new[]
-            {
-                L("自己压子弹比买现成的省钱，复装器材你可以留心看看。", "Loading your own rounds costs less than buying them. Keep an eye on the reloading gear."),
-                L("这站上最近不太平，冲锋枪和霰弹枪走得很快。", "Things are rough on the station lately. Submachine guns and shotguns are going fast."),
-            },
-            new[]
-            {
-                L("越是精密的步枪，越挑手艺。好在你那边名声立住了。", "The finer the rifle, the more it asks of the gunsmith. Good thing your name is made."),
-                L("我女儿偶尔会替我看一天店，她嘴快，账算得不含糊。", "My daughter minds the shop for me now and then. Quick tongue, but her accounts are exact."),
-            },
-            new[]
-            {
-                L("有人问我为什么把好枪分给下层区的铺子。手里有铁的人，才有资格谈规矩。", "Someone asked me why I give good guns to a shop in the lower levels. Only those holding steel get a say in the rules."),
-                L("那几支高倍镜刚校准过，配精确步枪正好。", "Those high-power scopes were just zeroed. Just right for a precision rifle."),
-            },
-            new[]
-            {
-                L("干了半辈子这行，见惯了拿货跑路的蠢货，像你这么稳的搭档少见。", "Half a lifetime in this trade, I've seen plenty of fools run off with the goods. A partner as steady as you is rare."),
-                L("要是瞧见外头没见过的孤品，别声张，那是留给你的。", "If you see a one-of-a-kind piece you've never seen out there, keep quiet. That one is for you."),
-            },
-        };
+        private static readonly System.Random random = new System.Random();
 
-        // 4-4 and 5-4: what is said at the counter, by level.
-        internal sealed class CounterLines
+        internal static string Chat(bool ava, int level, string trigger, string action = null)
         {
-            internal Line Gun, RareGun, Part, Withdrawn, Paid, Bye;
+            string speaker = ava ? "ava" : "yuri";
+            var matches = new List<string>();
+            foreach (var line in G009Data.StoreChatterEntries)
+            {
+                if ((line.Speaker == "eva" ? "ava" : line.Speaker) != speaker || line.Trigger != trigger ||
+                    level < line.MinLevel || level > line.MaxLevel || action != null && action != line.Event) continue;
+                matches.Add(line.Key);
+            }
+            if (matches.Count != 0) return G009Texts.Chatter(matches[random.Next(matches.Count)]);
+            if (trigger == "counter" && action == "rare") return Chat(ava, level, trigger, "gun");
+            return G009Texts.Chatter(speaker + ".enter." + level + ".0");
         }
 
-        internal static readonly CounterLines[] YuriCounter =
+        internal static string Date(int day)
         {
-            new CounterLines
-            {
-                Gun = L("底子干净的实用货，拿回去转手不愁买家。", "A clean, practical piece. You won't lack buyers when you sell it on."),
-                RareGun = L("算你眼尖，这种老家伙流出来的可不多。", "Sharp eye. Not many of these old pieces get out."),
-                Part = L("做工扎实的基础件，够你应付日常单子了。", "Solid basic parts. Enough for your everyday orders."),
-                Withdrawn = L("嫌贵，还是证照没办齐？自己掂量。", "Too pricey, or are your permits not in order? Your call."),
-                Paid = L("银货两讫，东西归你了。", "Paid in full. It's yours."),
-                Bye = L("夜深了，回店路上避开巡逻岗。", "It's late. Avoid the patrol posts on your way back."),
-            },
-            new CounterLines
-            {
-                Gun = L("二档里的硬通货，佣兵和护卫最认这种。", "Hard currency among Restricted II. Mercenaries and guards trust these most."),
-                RareGun = L("这种老枪现在不好找了，懂行的人会出好价。", "Old guns like this are hard to find now. People who know will pay well."),
-                Part = L("消音器和制退器最近很紧俏，备着不亏。", "Suppressors and muzzle brakes are in demand lately. Worth keeping a few."),
-                Withdrawn = L("改主意了？架子上的货今晚都在，慢慢挑。", "Changed your mind? Everything on the shelves is here all night. Take your time."),
-                Paid = L("账清了，合作愉快。", "We're square. Pleasure doing business."),
-                Bye = L("东西收进背囊再走，这片眼杂。", "Pack it in your bag before you go. Lots of eyes around here."),
-            },
-            new CounterLines
-            {
-                Gun = L("成色挑过了，拿去交定制单绰绰有余。", "Hand-picked condition. More than good enough for a custom order."),
-                RareGun = L("好眼光。这种来路特殊的家伙，离了这扇窗我可不认账。", "Good eye. A piece with a history like this: once it leaves this window, I never saw it."),
-                Part = L("军规光学件，装上以后准头和卖相都上得去。", "Military-grade optics. Mount them and both the aim and the looks go up."),
-                Withdrawn = L("不急，挑到合手的再结。", "No rush. Pay when you find the right one."),
-                Paid = L("点好货，收妥了。", "Goods counted, payment received."),
-                Bye = L("好枪配行家，回去赚一笔吧。", "Good guns for a good gunsmith. Go and make some money."),
-            },
-            new CounterLines
-            {
-                Gun = L("原厂出来的成色，膛线都是崭新的。", "Factory condition. The rifling is brand new."),
-                RareGun = L("重家伙。治安部查起来的时候，它从来没在我这儿出现过。", "Heavy piece. If Security comes asking, it was never here."),
-                Part = L("高阶镜子，上层区那帮挑剔的买家就认这个。", "High-end glass. The picky buyers of the upper levels want exactly this."),
-                Withdrawn = L("没挑中顺手的？明晚过来，库房每天都补新货。", "Nothing that suits you? Come tomorrow night; the storeroom restocks every day."),
-                Paid = L("痛快，和你做生意省心。", "Done. Doing business with you is easy."),
-                Bye = L("路上留神，替我向你的主顾问好。", "Watch yourself out there. Give my regards to your customers."),
-            },
-            new CounterLines
-            {
-                Gun = L("顶格成色，摆进柜子就是镇店货。", "Top condition. Put it in your display case and it will anchor the shop."),
-                RareGun = L("压箱底的狠货都让你摸出来了，收稳了。", "You've dug out the heaviest piece I keep. Hold on to it."),
-                Part = L("全套顶配，需要多少尽管搬。", "Top grade all round. Take as much as you need."),
-                Withdrawn = L("眼光越来越挑了？没关系，库房随时为你开着。", "Getting pickier? No matter; the storeroom is always open for you."),
-                Paid = L("清账。拿去让这站上的人见识见识什么叫好枪。", "Settled. Go and show this station what a good gun is."),
-                Bye = L("慢走，老搭档。", "Take care, partner."),
-            },
-        };
-
-        // Section 5: the shop at night with Ava. Her first night with the player (5-1): [never met, Lv.0 or 1], [met on a
-        // delivery, Lv.1], [never met, from Lv.2], [met, from Lv.2].
-        internal static readonly Line[] AvaFirstNightNeverMetLow =
-        {
-            L("喂，找尤里·林肯？我爸今天歇班，我是他女儿艾娃，今晚归我看店。", "Hey, looking for Yuri Lincoln? My dad is off today. I'm his daughter Ava, and tonight the shop is mine."),
-            L("店里的型号和价码我都清楚，看中什么放台面上就行。", "I know every model and price in here. Just put whatever you like on the counter."),
-        };
-
-        internal static readonly Line[] AvaFirstNightMetLow =
-        {
-            L("喂，真找过来啦？今晚也是我盯铺子。", "Hey, you actually found the place? I'm minding the shop tonight too."),
-            L("现货都在架子上，自己慢慢挑吧。", "Everything in stock is on the shelves. Take your time."),
-        };
-
-        internal static readonly Line[] AvaFirstNightNeverMetHigh =
-        {
-            L("嘿，哥，找我爸呀？他今天休假去了，我是他女儿艾娃，常听他提起你！", "Hey, bro, looking for my dad? He's taken the day off. I'm his daughter Ava; he talks about you a lot!"),
-            L("今晚这扇窗归我当家，你的权限和折扣我都调好啦，架子上的货随便挑！", "Tonight this window is mine to run. Your access and your discount are all set; pick anything off the shelves!"),
-        };
-
-        internal static readonly Line[] AvaFirstNightMetHigh =
-        {
-            L("嘿，哥，在后街铺子里撞见你啦！", "Hey, bro, fancy running into you at the back street shop!"),
-            L("我爸今天歇班，今晚归我看店，架子上的货随便挑！", "My dad is off today, so tonight I'm minding the shop. Pick anything off the shelves!"),
-        };
-
-        // The first night she sees the player after a new level (index 1 to 4).
-        internal static readonly Line[] AvaLevelVisit =
-        {
-            null,
-            L("喂，我爸交代过了，二档货和 3955 专线都给你开了。白天犯懒不想跑夜路就打电话吧。", "Hey, my dad told me: Restricted II goods and the 3955 line are open for you. If you don't feel like coming out at night, just call in the daytime."),
-            L("嘿，哥，你现在可是咱们家的熟客啦！军规货和折扣我都给你备好了，快挑挑看！", "Hey, bro, you're one of our regulars now! Your military-grade goods and your discount are ready. Go and pick something!"),
-            L("嘿，哥！我爸昨晚盘账还夸你出货厉害呢，原厂新枪和高倍镜全给你挂上啦！", "Hey, bro! My dad was praising your sales when he went over the books last night. Factory-new guns and high-power scopes are all up for you!"),
-            L("嘿，哥，我爸把里间暗格的钥匙都留给我了，交代说只要你来，压箱底的货随便你挑！", "Hey, bro, my dad left me the key to the hidden compartment in the back. He said whenever you come, you can pick anything he's been holding back!"),
-        };
-
-        internal static readonly Line[][] AvaGreeting =
-        {
-            new[]
-            {
-                L("喂，买东西？我爸不在，今晚我替他收账。", "Hey, buying? My dad's out; I'm taking the money for him tonight."),
-                L("这么晚过来进货？架子上有现货，自己看吧。", "Stocking up this late? The shelves are full. Have a look."),
-                L("随便看吧。先说好，我爸定的价，一分都不抹零啊。", "Look around. Just so you know, my dad sets the prices, and I don't round anything down."),
-            },
-            new[]
-            {
-                L("喂，又来了啊。新到的二档货和改件我都码上去了，自己看吧。", "Hey, back again. I've stacked up the new Restricted II goods and parts. Have a look."),
-                L("来得挺巧，我刚把消音器和芯片清点完，缺什么自己拿。", "Good timing, I just finished counting the suppressors and chips. Take what you need."),
-                L("今晚还是我看店。挑好了搁台面上，我给你算账。", "Me minding the shop again tonight. Put what you pick on the counter and I'll ring it up."),
-            },
-            new[]
-            {
-                L("嘿，哥，晚上好呀！我爸在家歇着呢，刚到的军规货我都给你摆齐啦！", "Hey, bro, good evening! My dad is resting at home; I've laid out all the new military-grade goods for you!"),
-                L("嘿，哥，外头风凉吧？今天有几把极佳成色的好家伙，赶紧看看！", "Hey, bro, chilly out there? We've got a few beauties in excellent condition today. Go and take a look!"),
-                L("嘿，哥，看到你就痛快，比外头那些磨磨唧唧的买家省心多啦！", "Hey, bro, always a pleasure to see you. You're way easier than those dithering buyers out there!"),
-            },
-            new[]
-            {
-                L("嘿，哥，来了就别客气！原厂新枪和高倍镜都在架子上，随便挑！", "Hey, bro, make yourself at home! Factory-new guns and high-power scopes are on the shelves. Pick away!"),
-                L("嘿，哥！我爸又偷懒歇班，好在有我守着铺子，今天有好东西哦！", "Hey, bro! My dad is taking it easy again, good thing I'm minding the shop. We've got good stuff today!"),
-                L("嘿，哥，来得正好！刚从后库搬出来几箱新货，快看看合不合心意！", "Hey, bro, perfect timing! I just hauled a few crates of new stock out of the back. See if anything suits you!"),
-            },
-            new[]
-            {
-                L("嘿，哥，你可算来啦！里间最好的成色和尖货我都给你端出来了！", "Hey, bro, finally! I brought out the best pieces and the prime goods from the back for you!"),
-                L("嘿，哥，自家人不用寒暄，看上哪把狠家伙直接往台面上搬！", "Hey, bro, family doesn't need small talk. See a heavy piece you like? Straight to the counter with it!"),
-                L("嘿，哥！今晚整面墙的货随你挑，连暗格里的私货都给你留着呢！", "Hey, bro! The whole wall is yours to pick from tonight, and I've even kept the private stock from the hidden compartment for you!"),
-            },
-        };
-
-        internal static readonly Line[][] AvaIdle =
-        {
-            new[]
-            {
-                L("缺螺丝和零件的话，店里都有现成的。", "If you're short of screws and parts, we have them ready."),
-                L("慢点挑，跑不了。", "Take your time. Nothing's going anywhere."),
-            },
-            new[]
-            {
-                L("白天要是临时差一两件芯片或者改件，打专线就行，省得半夜跑腿。", "If you're short a chip or a part or two in the daytime, just call the line. Saves you a trip at midnight."),
-                L("我从小在这堆弹药箱旁边长大，擦枪验货可不比我爸慢。", "I grew up next to these ammo crates. I clean and check guns as fast as my dad does."),
-            },
-            new[]
-            {
-                L("我爸嘴上不说，其实挺佩服你那间小铺子的出货本事。", "My dad won't say it, but he really admires how much your little shop moves."),
-                L("要是有中意的老枪，趁今晚还在赶紧下手啊。", "If there's an old gun you like, grab it while it's still here tonight."),
-            },
-            new[]
-            {
-                L("我爸前两天还念叨呢，说这站里能让他放心的枪匠就你一个。", "My dad was saying just the other day that you're the only gunsmith on this station he trusts."),
-                L("那些高倍镜金贵着呢，我擦的时候都小心翼翼的。", "Those high-power scopes are precious. I'm extra careful when I clean them."),
-            },
-            new[]
-            {
-                L("要我说，咱们两家干脆把后街打通算了，省得你大晚上来回跑！", "If you ask me, we should just knock through the back street and join our shops. It would save you running back and forth at night!"),
-            },
-        };
-
-        internal static readonly CounterLines[] AvaCounter =
-        {
-            new CounterLines
-            {
-                Gun = L("这把挺顺手的，拿回去应该好卖。", "This one handles well. It should sell easily."),
-                RareGun = L("哟，角落里的老古董都被你挑出来了，眼力不错嘛。", "Oh, you found the old antique in the corner. Good eye."),
-                Part = L("这几样都是修枪改枪最常用的，挑得挺准。", "These are the ones used most for repairs and mods. Good picks."),
-                Withdrawn = L("怎么又放回去了？不合意就再看看别的。", "Putting them back? If they don't suit you, look at something else."),
-                Paid = L("数清楚了，货归你。", "All counted. The goods are yours."),
-                Bye = L("慢走啊，夜里少往巡逻队眼前凑。", "Take care. Stay out of the patrols' sight tonight."),
-            },
-            new CounterLines
-            {
-                Gun = L("这把二档货最近走得挺快，拿回去不愁压手。", "This Restricted II piece has been selling fast lately. It won't sit on your shelf."),
-                RareGun = L("这种老物件店里也不常有，算你赶巧了。", "We don't often have old pieces like this. Lucky timing."),
-                Part = L("配齐这一套，客人的改枪单就好交差了。", "Get this whole set and your customers' mod orders are easy to deliver."),
-                Withdrawn = L("挑花眼了？没事，今晚我不急着关窗，你慢慢比对。", "Too many to choose from? It's fine, I'm in no hurry to close tonight. Compare all you like."),
-                Paid = L("收妥了，账目两清。", "Received. We're square."),
-                Bye = L("东西装严实了再走，回见。", "Pack it up tight before you go. See you."),
-            },
-            new CounterLines
-            {
-                Gun = L("嘿，哥，看这把的涂层多干净，摆柜子里准抢手！", "Hey, bro, look how clean the finish is on this one. It'll fly out of your display case!"),
-                RareGun = L("嘘，小声点啊哥！这把可是好不容易流过来的稀罕货！", "Shh, keep it down, bro! This rare one took a lot to get here!"),
-                Part = L("这批军规瞄具透光特别好，装枪上立马不一样。", "These military-grade sights let in so much light. Mount one and you'll see the difference right away."),
-                Withdrawn = L("不急不急，哥你挑件最顺眼的再买！", "No rush, bro. Buy the one you like best!"),
-                Paid = L("收妥啦，哥！点好你的东西！", "Got it, bro! Check your goods!"),
-                Bye = L("路上小心啊哥，下次我代班还给你留好货！", "Be careful on the way, bro. Next time I'm on, I'll save you something good!"),
-            },
-            new CounterLines
-            {
-                Gun = L("原厂未拆封的新枪，连防锈油味儿都还在呢，哥！", "Factory-sealed and new, bro. You can still smell the rust oil!"),
-                RareGun = L("哇，哥你真要把这个大家伙抱走呀？路上千万藏严实点！", "Wow, bro, you're really taking this big one? Keep it well hidden on the way!"),
-                Part = L("高阶镜子配好枪，上层区的大买家肯定抢着掏钱！", "High-end glass on a good gun. The big buyers of the upper levels will be fighting to pay!"),
-                Withdrawn = L("这几件还不合心意呀？再看看别的呗，哥！", "None of these suit you? Look at something else, bro!"),
-                Paid = L("清账啦，麻利儿的！哥你现在手笔越来越大啦！", "All settled, nice and quick! You're spending bigger and bigger these days, bro!"),
-                Bye = L("早点回去歇着啊哥，别光顾着赚钱熬坏了！", "Go home and rest, bro. Don't wear yourself out making money!"),
-            },
-            new CounterLines
-            {
-                Gun = L("挑得好，哥！顶配成色，拿回去镇场子准没错！", "Good pick, bro! Top condition, it'll anchor your shop for sure!"),
-                RareGun = L("嘿，哥！这可是我爸藏在暗格最里头的宝贝，今天全归你啦！", "Hey, bro! This is the treasure my dad hid deepest in the compartment, and today it's all yours!"),
-                Part = L("尽管拿，咱们库房管够！", "Take all you want, the storeroom has plenty!"),
-                Withdrawn = L("挑剔起来啦，哥？哈哈，咱们家最好的货随时给你留着！", "Getting picky, bro? Ha, our best goods are always kept for you!"),
-                Paid = L("妥啦！哥，跟你做买卖最痛快！", "Done! Bro, doing business with you is the best!"),
-                Bye = L("回见啦哥！路上当心巡逻队，有事随时打专线喊我！", "See you, bro! Watch out for the patrols, and call me on the line anytime!"),
-            },
-        };
-
-        // Section 6: the phone line 3955. Who answers: [0] Yuri Lv.1 to 2, [1] Yuri Lv.3 to 4, [2] Ava Lv.1, [3] Ava Lv.2 to 4.
-        internal static int Voice(bool ava, int level)
-        {
-            if (ava)
-                return level <= 1 ? 2 : 3;
-            return level <= 2 ? 0 : 1;
+            return string.Format(Label("Day {0}", "День {0}", "Jour {0}", "Día {0}", "{0}日目", "第 {0} 天"), day);
         }
 
-        internal static readonly Line[] PhoneOpen =
+        internal static string Insufficient()
         {
-            L("这里是林肯。报型号吧，全款不讲价，两天送到", "Lincoln here. Name the model. Full payment, no haggling, delivered in two days."),
-            L("是我。专线给你留着配额，要什么？", "It's me. The line keeps a share for you. What do you need?"),
-            L("喂，林肯军火行。我爸今天歇班，我接电话。全款不讲价，两天送到，要什么？", "Hey, Lincoln Arms. My dad is off today, so I'm on the phone. Full payment, no haggling, delivered in two days. What do you need?"),
-            L("嘿，哥！我爸今天歇班，专线归我接！你要点啥？", "Hey, bro! My dad is off today, so the line is mine! What'll it be?"),
-        };
+            return Label("Insufficient credits", "Не хватает кредитов", "Crédits insuffisants",
+                "Créditos insuficientes", "クレジット不足", "信用点不足");
+        }
 
-        internal static readonly Line[] PhoneOpenQuotaUsed =
+        internal static string Restock()
         {
-            L("这里是林肯。材料包以外的指定货你这周已经调满了，急用就夜里来铺子拿。", "Lincoln here. You've had your full share of specific goods besides material packs this week. If it's urgent, come to the shop at night."),
-            L("是我。这周的单件调货配额用完了，夜里直接过来挑吧；材料包的话现在还能发。", "It's me. This week's share of single items is used up; come and pick at night. Material packs I can still send now."),
-            L("喂，你这周的指定货已经调满了，急用就夜里来铺子挑；材料包的话现在还能发。", "Hey, you've had your full share of specific goods this week. If it's urgent, come and pick at the shop at night. Material packs I can still send now."),
-            L("嘿，哥！你这周的单件调货配额用完啦，急用别的就今晚来铺子里拿呗；材料包的话现在还能发！", "Hey, bro! You've used up this week's share of single items. If you need something else urgently, come and get it at the shop tonight. Material packs I can still send!"),
-        };
+            return string.Format(G009Texts.Extra("wild_restock_days"), LincolnGoods.DaysUntilRestock());
+        }
 
-        internal static readonly Line[] PhoneWhichKind =
+        internal static string Quota()
         {
-            L("要哪一类？", "Which kind?"),
-            L("要哪一类？", "Which kind?"),
-            L("具体要哪一类？", "Which kind exactly?"),
-            L("具体要哪一类呀，哥？", "Which kind exactly, bro?"),
-        };
+            return string.Format(G009Texts.Extra("wild_phone_quota"), LincolnPhone.LeftThisWeek(), Lincoln.WeeklyPhoneItems());
+        }
 
-        internal static readonly Line[] PhoneList =
+        internal static string Status()
         {
-            L("目前能调的有这些。", "This is what I can get right now."),
-            L("目前能调的有这些。", "This is what I can get right now."),
-            L("能调出来的都在这儿了。", "This is everything I can get you."),
-            L("现成能给你调出来的都在这儿啦，哥。", "Here's everything that's ready to send you, bro."),
-        };
-
-        internal static readonly Line PhoneMore = L("还有别的吗？", "What else have you got?");
-
-        internal static readonly Line[] PhoneNextPage =
-        {
-            L("还有这些。", "There's also these."),
-            L("还有这些。", "There's also these."),
-            L("后面还有这些。", "There's more after these."),
-            L("往后翻还有这些呢，哥。", "Turn the page, there's more, bro."),
-        };
-
-        internal static readonly Line[] PhoneLastPage =
-        {
-            L("这一类就这些。还要看别的吗？", "That's all of that kind. Want to see anything else?"),
-            L("这一类就这些。还要看别的吗？", "That's all of that kind. Want to see anything else?"),
-            L("这一类没别的了。还要看其他类吗？", "Nothing else of that kind. Want to see other kinds?"),
-            L("这一类就这么多啦，哥，还要看别的吗？", "That's all of that kind, bro. Want to see anything else?"),
-        };
-
-        internal static readonly Line PhoneItemChoice = L("{0}，{1} 信用点。", "{0}, {1} credits.");
-
-        internal static readonly Line[] PhoneOrdered =
-        {
-            L("款收到了，两天后送到你店里。", "Payment received. It'll be at your shop in two days."),
-            L("收妥，给你挑品相好的封箱，后天准到。", "Received. I'll pick a good one and seal the box; it'll be there the day after tomorrow."),
-            L("款收到了，后天给你捎过去。", "Payment received. I'll bring it over the day after tomorrow."),
-            L("收到款啦，哥！我给你挑品相好的封箱，后天见！", "Got the payment, bro! I'll pick you a good one and seal the box. See you the day after tomorrow!"),
-        };
-
-        internal static readonly Line[] PhoneNoMoney =
-        {
-            L("账上信用点不够，凑齐了再打来。", "You don't have enough credits. Call back when you do."),
-            L("账上信用点不够，凑齐了再打来。", "You don't have enough credits. Call back when you do."),
-            L("你账上信用点不够啊，攒够了再打来吧。", "You don't have enough credits. Call back once you've saved up."),
-            L("哎呀哥，你账上信用点差一点，周转开了再打给我吧！", "Oh, bro, you're a little short on credits. Call me once things free up!"),
-        };
-
-        internal static readonly Line PhoneBye = L("先这样。", "That's all.");
-
-        internal static readonly Line[] PhoneHangUp =
-        {
-            L("行，有需要再打。", "Fine. Call again if you need anything."),
-            L("回见，老搭档。", "See you, partner."),
-            L("行，挂了啊。", "Okay, hanging up."),
-            L("好嘞哥，那先挂啦，回见！", "Alright, bro, hanging up. See you!"),
-        };
+            return ReputationScrollUI.Tier(Lincoln.Level()) + " · " + Lincoln.PointsText() + " · " +
+                G009Texts.UI("header_discount") + " " + Lincoln.Discount() + "%";
+        }
 
         // Section 7: the retired gunsmith, his number and the blind boxes on 4867.
         internal static readonly Line RetiredNumber = L("对了，我退下来以前攒了不少改件、旧枪和修枪零碎，搁家里也是落灰。我的号码是 4867，你要是缺东西使，打电话给我，老头子按箱打包卖给你。",

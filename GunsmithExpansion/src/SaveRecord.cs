@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
+using HarmonyLib;
 
 namespace GunsmithExpansion
 {
@@ -50,6 +51,7 @@ namespace GunsmithExpansion
         private static readonly Step[] Steps =
         {
             new Step("t013-removed-guns", true, RemoveTakenOut),
+            new Step("0.8.9-phase1-migration", true, MigrateTo089),
         };
 
         // The guns W045, W122, W132 and the gun mod A041, taken out of the mod in T-013 (final-strategy 341 ③; data/removed.tsv): what of them is
@@ -113,6 +115,250 @@ namespace GunsmithExpansion
                     "{0} reservations of these three guns were called off without any loss of reputation; the deposits of {1} credits went back to the customers."),
                     reservations, deposits));
             return told.Count > 0 ? string.Join("\n\n", told.ToArray()) : null;
+        }
+
+        private const string LincolnOrdersKey = "lincoln_orders";
+
+        internal static Dictionary<string, int> RefundValues()
+        {
+            var values = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var item in G009Data.RetiredItems)
+            {
+                values[item.ItemId] = item.FallbackUnitValue;
+                if (!string.IsNullOrEmpty(item.ChipItemId))
+                    values[item.ChipItemId] = item.ChipTier > 0 ? Production.ChipValueOfLevel(item.ChipTier) : 0;
+            }
+            foreach (string code in G009Data.ExcludedAccessoryCodes)
+                values["gse_" + code.ToLowerInvariant()] = 0;
+            foreach (string code in G009Data.ExcludedWeaponCodes)
+            {
+                string suffix = code.ToLowerInvariant();
+                values["gse_" + suffix] = 0;
+                values["gse_frame_" + suffix] = 0;
+                // Historical tiers in removed.tsv: W020 III, W057 II.
+                values["gse_chip_" + suffix] = Production.ChipValueOfLevel(code == "W020" ? 3 : 2);
+            }
+            return values;
+        }
+
+        internal static long Refund(GameItem item, int fallback)
+        {
+            long unit = item.IsTag("BOUGHT_PRICE_TAG") ? item.GetTagReadonly("BOUGHT_PRICE_TAG").GetInt() :
+                fallback > 0 ? fallback : item.unitValue;
+            return Math.Max(0L, unit) * Math.Max(1, item.unitCount);
+        }
+
+        internal static string FilterOrders(string text, Dictionary<string, int> retired, out long credit, out int count)
+        {
+            var kept = new List<string>();
+            credit = 0;
+            count = 0;
+            foreach (string row in (text ?? "").Split(';'))
+            {
+                var fields = row.Split('|');
+                if (fields.Length == 4 && retired.ContainsKey(fields[0]) &&
+                    int.TryParse(fields[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int price) && price >= 0)
+                {
+                    credit += price;
+                    ++count;
+                }
+                else kept.Add(row);
+            }
+            return string.Join(";", kept.ToArray());
+        }
+
+        internal static bool CleanRecipe(GameItem chip, Dictionary<string, int> retired)
+        {
+            if (!ProgrammableChipHelper.IsProgrammableChip(chip)) return false;
+            string active = ProgrammableChipHelper.GetActiveId(chip);
+            string target = chip.IsTag("PROGRESS_ITEM_TARGET_ITEM_ID_TAG")
+                ? chip.GetTagReadonly("PROGRESS_ITEM_TARGET_ITEM_ID_TAG").GetString() : null;
+            var memory = ProgrammableChipHelper.GetMemory(chip);
+            bool clear = (!string.IsNullOrEmpty(active) && retired.ContainsKey(active)) ||
+                (!string.IsNullOrEmpty(target) && retired.ContainsKey(target));
+            if (clear) ModReflect.CallStatic(typeof(ProgrammableChipHelper), "ClearRecipe", chip);
+            int removed = memory.RemoveAll(id => retired.ContainsKey(id) || (clear && id == active));
+            if (removed > 0) ModReflect.CallStatic(typeof(ProgrammableChipHelper), "SetMemory", chip, memory);
+            if (clear || removed > 0) chip.SyncModifiedState();
+            return clear || removed > 0;
+        }
+
+        internal static bool RemoveRetiredLiquid(GameItem container)
+        {
+            if (!container.IsTag("LIQUID_CONTAINER_TAG")) return false;
+            // Liquid.SetIdentifier stores CURRENT_PART_ followed by the upper-case id.
+            // Looking up an unregistered id through Liquid.GetCurrentPartFromId logs an error.
+            string key = "CURRENT_PART_" + Chemistry.NitroId.ToUpperInvariant();
+            if (!container.state.dict.TryGetValue(key, out TagState part) || part == null) return false;
+            bool hadLiquid = part.GetInt() > 0;
+            container.state.dict.Remove(key);
+            container.modifiedState.dict.Remove(key);
+            container.SyncModifiedState();
+            return hadLiquid;
+        }
+
+        private sealed class Migration
+        {
+            internal int Items, Orders, Containers, Recipes, RelocatedMods, FallbackRefundedMods, Cancelled;
+            internal long ItemCredit, OrderCredit, FallbackCredit;
+            internal long Total => ItemCredit + OrderCredit + FallbackCredit;
+
+            internal string Summary()
+            {
+                var lines = new List<string>();
+                if (Items > 0) lines.Add(string.Format(G009Texts.Extra("migration_089_refunds"), Items, ItemCredit));
+                if (Orders > 0) lines.Add(string.Format(Text.Pick("已取消 {0} 件在途商品，退还 {1} 信用点。",
+                    "Cancelled {0} items in transit and refunded {1} credits."), Orders, OrderCredit));
+                if (Containers > 0) lines.Add(string.Format(G009Texts.Extra("migration_089_nitro"), Containers));
+                if (RelocatedMods > 0) lines.Add(string.Format(G009Texts.Extra("migration_089_unmounted"), RelocatedMods));
+                if (FallbackRefundedMods > 0) lines.Add(string.Format(G009Texts.Extra("migration_089_unmounted_refund"),
+                    FallbackRefundedMods, FallbackCredit));
+                if (Cancelled > 0) lines.Add(string.Format(Text.Pick("已取消 {0} 笔停用型号预订，声望不变。",
+                    "Cancelled {0} reservations for discontinued models without a reputation penalty."), Cancelled));
+                if (Contracts.Load() != null) lines.Add(G009Texts.Extra("migration_089_contracts_kept"));
+                return lines.Count == 0 ? G009Texts.Extra("migration_089_intro") : string.Join("\n", lines.ToArray());
+            }
+        }
+
+        private static bool Removed(GameItem item)
+        {
+            return item == null || (item is GameItemElement element && element.IsDestroyed());
+        }
+
+        private static void Detach(GameItem item)
+        {
+            var origin = item.parentInventory;
+            if (origin != null && !origin.Expel(item)) throw new InvalidOperationException("Cannot detach " + item.identifier);
+            Mounting.ClearSlotUid(item);
+        }
+
+        // EmporiumTryAdd destroys the item if it runs out of destinations. Probe each
+        // permitted inventory directly so the last resort can reimburse the owner.
+        private static void ReturnPart(EmporiumEntry store, GameItem part, Migration report)
+        {
+            long value = Refund(part, 0);
+            Detach(part);
+            foreach (GameInventory destination in new GameInventory[] { store.invElement, store.backInvinvElement, store.frontInvinvElement })
+            {
+                if (destination == null || destination.IsInsertLocked()) continue;
+                var marker = destination.TryFindOneValidInventorySlot(part);
+                if (marker == null || marker.numTransfer < part.unitCount || marker.inventory != destination)
+                {
+                    if (!destination.MayHaveValidInventorySlot(part)) continue;
+                    var at = Mounting.Locate(destination, part, null, new List<GameItem>(), null);
+                    if (at == null) continue;
+                    marker = new SlotMarker { item = part, inventory = destination, itemGridShape = at, numTransfer = part.unitCount };
+                }
+                int units = part.unitCount;
+                if (marker.TryAcceptOnce(units) == units)
+                {
+                    if (part.parentInventory == null && part.unitCount == 0) part.Destroy();
+                    ++report.RelocatedMods;
+                    return;
+                }
+            }
+            part.Destroy();
+            report.FallbackCredit += value;
+            ++report.FallbackRefundedMods;
+        }
+
+        private static string MigrateTo089()
+        {
+            var store = PlayerStore.Instance;
+            var entry = EmporiumEntry.Instance;
+            if (entry == null || store == null) throw new InvalidOperationException("Store unavailable");
+            var retired = RefundValues();
+            var report = new Migration();
+            var phoneValues = new Dictionary<string, int>(retired, StringComparer.Ordinal);
+            var all = ItemShapes.CollectAllStoreItems(entry);
+            var owned = new HashSet<GameItem>(entry.GetAllOwnedItems(false, true));
+            foreach (var item in all)
+            {
+                if (Removed(item)) continue;
+                if (GeneralHelper.IsItemOwned(item)) owned.Add(item);
+                if (item.identifier != null && phoneValues.TryGetValue(item.identifier, out int price) && price <= 0
+                    && item.unitValue > 0 && owned.Contains(item))
+                    phoneValues[item.identifier] = (int)Math.Min(item.unitValue, int.MaxValue);
+            }
+            foreach (var parent in new List<GameItem>(owned))
+                if (!Removed(parent) && parent.contentWindow != null)
+                    foreach (var part in parent.FindAllChildItems())
+                        if (part != null && !part.IsTag(Repair.ServiceTag)) owned.Add(part);
+            // Containers and legacy weapons may still have live contents in a save.
+            // Work from the leaves so that a retired child is never refunded twice.
+            all.Sort((a, b) => ItemShapes.NestingDepth(b).CompareTo(ItemShapes.NestingDepth(a)));
+            try
+            {
+                foreach (GameItem item in all)
+                {
+                    if (Removed(item)) continue;
+                    if (RemoveRetiredLiquid(item))
+                    {
+                        WaterHelper.UpdateContainerGoodType(item);
+                        WaterHelper.UpdateWaterBottleSound(item);
+                        item.Validate();
+                        ++report.Containers;
+                    }
+                    if (!owned.Contains(item)) continue;
+                    if (CleanRecipe(item, retired)) ++report.Recipes;
+                    if (item.identifier == null || !retired.TryGetValue(item.identifier, out int fallback)) continue;
+                    foreach (var child in GraphUtils.FindChildrenType<GameItem>(item))
+                        if (!Removed(child)) ReturnPart(entry, child, report);
+                    long credit = Refund(item, fallback);
+                    int units = Math.Max(1, item.unitCount);
+                    Detach(item);
+                    item.Destroy();
+                    report.Items += units;
+                    report.ItemCredit += credit;
+                }
+                foreach (GameItem gun in all)
+                {
+                    if (Removed(gun) || !owned.Contains(gun) || !G009Data.TryGetHost(gun.identifier, out var h)
+                        || !h.IsFirearm || gun.IsTag("GUN_FRAME_TAG")) continue;
+                    Mounting.Resolve(gun, true, true, out var rejected);
+                    foreach (var mod in rejected) ReturnPart(entry, mod, report);
+                }
+                // Price incompatible parts against the saved unit value, then
+                // recalibrate surviving definitions from leaves to roots.
+                foreach (GameItem item in all)
+                {
+                    if (Removed(item) || !owned.Contains(item)) continue;
+                    Items.RefreshSavedDefinition(item);
+                    if (G009Data.TryGetHost(item.identifier, out var host) && host.IsFirearm)
+                        Mounting.Refresh(item);
+                }
+
+                int markup = Difficulty.Rules != null ? Difficulty.Rules.retiredSupplierMarkup : 15;
+                foreach (var pair in phoneValues)
+                {
+                    int n = Phone.RemoveOrders(pair.Key);
+                    if (n <= 0) continue;
+                    report.Orders += n;
+                    report.OrderCredit += n * (long)Math.Ceiling(pair.Value * Phone.PriceFactor * (100 + markup) / 100.0);
+                }
+                string orders = ModHelper.GetModData(GunsmithMod.ModId, LincolnOrdersKey, "");
+                string kept = FilterOrders(orders, retired, out long returned, out int removed);
+                if (removed != 0)
+                {
+                    ModHelper.SetModData(GunsmithMod.ModId, LincolnOrdersKey, kept);
+                    report.Orders += removed;
+                    report.OrderCredit += returned;
+                }
+                var excluded = new HashSet<string>();
+                foreach (string code in G009Data.ExcludedWeaponCodes) excluded.Add("gse_" + code.ToLowerInvariant());
+                report.Cancelled = Reservations.CancelGuns(excluded, out int deposits);
+                GunsmithMod.Log("0.8.9 migration: " + report.Cancelled + " reservations, deposits " + deposits);
+            }
+            finally
+            {
+                // Completed removals are absent on retry if a later operation failed.
+                if (report.Total > 0) store.ModCash((int)Math.Min(int.MaxValue, report.Total), true);
+                GunsmithMod.Log("0.8.9 migration: items " + report.Items + " (" + report.ItemCredit +
+                    "), orders " + report.Orders + " (" + report.OrderCredit + "), containers " + report.Containers +
+                    ", recipes " + report.Recipes + ", relocated " + report.RelocatedMods +
+                    ", overflow " + report.FallbackRefundedMods + " (" + report.FallbackCredit + "), credits " + report.Total);
+            }
+            return report.Summary();
         }
 
         internal const string UpdateWindowId = "gse_update_notice";
@@ -190,6 +436,7 @@ namespace GunsmithExpansion
         // Subscribed first of the load hooks (GunsmithMod.OnEnable): the others write this mod's data, which tells a save that held it before.
         internal static void OnGameLoaded()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 if (!PlayerStore.HasInstance)
@@ -247,6 +494,22 @@ namespace GunsmithExpansion
             {
                 GunsmithMod.Warn("save record: " + e.Message);
             }
+        }
+    }
+
+    // A missing directory entry decodes as an empty item with the original id.
+    // Restore its old storage topology only while reading the save, until the
+    // migration has recovered the contents. No retired factory is registered.
+    [HarmonyPatch(typeof(ItemDirectory), nameof(ItemDirectory.CreateEmptyItem), new[] { typeof(string) })]
+    internal static class LegacyStoragePatch
+    {
+        private static void Postfix(string identifier, GameItem __result)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode || !SaveManager.IsDecoding || __result == null) return;
+            if (identifier == "gse_reloader")
+                __result.SetContentWindow(MachinePrinter.CreateMachineInventoryWindow(8, 8, true, true, 5).Item1);
+            else if (identifier == "gse_w020" || identifier == "gse_w057")
+                __result.SetContentWindow(GunModHelper.CreateGunModWindow(true, true, 5).Item1);
         }
     }
 }

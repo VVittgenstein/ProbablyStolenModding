@@ -123,6 +123,8 @@ namespace GunsmithExpansion
                 Int(r["contraband"]), r["line"], Int(r["caliber"]), Int(r["repairability"]), Slots.None, r["heavy"] == "true", false, false,
                 s, r["size"], true);
             // optional: an add-on built before the guns had descriptions of their own has its class's (Text.GunDescription)
+            if (G009Data.TryGetHost(gun.Id, out var h) && h.IsAddOn2077)
+                gun = GunDef.FromHost(h);
             r.TryGetValue("desc_zh", out gun.DescZh);
             r.TryGetValue("desc_en", out gun.DescEn);
             r.TryGetValue("desc_ru", out gun.DescRu);

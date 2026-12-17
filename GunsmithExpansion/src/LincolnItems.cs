@@ -5,16 +5,7 @@ using UnityEngine.UI;
 
 namespace GunsmithExpansion
 {
-    // The two new items of T-013:
-    //   - The business card of Lincoln Arms (final-strategy 333, 353): given on Yuri Lincoln's first visit (LincolnVisits). Built as the
-    //     game's card of the same kind (MiscItemDirectory.CardRev: a document worth nothing, activated to show its face). Its face is
-    //     the picture gse_lincoln_card_open (137 x 85, the only words on it King Of War), shown in a copy of the game's card panel
-    //     (PaperUIManager.cardRev) with the picture in place of the game's; a click closes it. Its text names the phone line once the
-    //     line is open (Lv.1, final-strategy 342 ③; the dialogue draft's section 0).
-    //   - The ammunition box (final-strategy 349, 351, 356): 2 x 2 cells, 6 x 6 cells inside, nothing packaged, a picture closed and
-    //     one open; it takes what the game's unused ammunition box takes (UnusedDirectory.AmmoBox: the store's own items of the type
-    //     AMMUNITION); value 100; sold at Lincoln Arms from Lv.2, 1 a day.
-    // Agent's arrangements: the box shows its open picture while its window is open; the sounds are the game's case sounds.
+    // Lincoln's card, the hinged ammunition box and the reusable delivery case.
     internal static class LincolnItems
     {
         internal const string CardId = "gse_lincoln_card";
@@ -24,6 +15,13 @@ namespace GunsmithExpansion
         internal const string AmmoBoxOpen = "gse_ammo_box_open";
         internal const int AmmoBoxValue = 100;
         private const int AmmoBoxSize = 6;
+        internal const string DeliveryCaseId = "gse_case_delivery";
+        internal const string DeliveryCaseSprite = "gse_weapon_case_closed";
+        internal const int DeliveryCaseValue = 240;
+        internal const string QuestLoanTag = "GSE_QUEST_LOAN_TAG";
+
+        private static readonly System.Collections.Generic.HashSet<string> AmmoSupplies =
+            new System.Collections.Generic.HashSet<string>(G009Data.AmmoBoxWhitelistIds, StringComparer.Ordinal);
 
         private static GameObject cardPanel;
 
@@ -43,6 +41,11 @@ namespace GunsmithExpansion
             if (Picture(AmmoBoxClosed) && Picture(AmmoBoxOpen))
             {
                 directory.Add(AmmoBoxId, () => CreateAmmoBox(directory));
+                n++;
+            }
+            if (Picture(DeliveryCaseSprite))
+            {
+                directory.Add(DeliveryCaseId, () => CreateDeliveryCase(directory));
                 n++;
             }
             GunsmithMod.Log("registered " + n + " items of Lincoln Arms");
@@ -183,14 +186,70 @@ namespace GunsmithExpansion
                 paper.audioSourceDrop.Play();
         }
 
+        internal static bool IsDeliveryCase(GameItem item)
+        {
+            return item?.identifier == DeliveryCaseId;
+        }
+
+        internal static GameInventory GetCaseInventory(GameItem item)
+        {
+            if (!IsDeliveryCase(item))
+                return null;
+            return GraphUtils.FindChildrenType<GameInventory>(item).Find(inv => inv is GameGridInventory);
+        }
+
+        private static bool MayPack(GameItem item, GameInventory target)
+        {
+            if (item == null || IsDeliveryCase(item) || HopperHelper.IsHopper(item))
+                return false;
+            if (!GeneralHelper.IsItemEffectivelyOwned(item) && !item.IsTag(QuestLoanTag))
+                return false;
+            return !item.FindAllChildItems().Exists(IsDeliveryCase);
+        }
+
+        private static bool MayMoveCase(GameItem item, GameInventory target)
+        {
+            for (var parent = target?.GetParentItem(); parent != null; parent = parent.parentInventory?.GetParentItem())
+                if (IsDeliveryCase(parent))
+                    return false;
+            return true;
+        }
+
+        private static GameItem CreateDeliveryCase(ModItemDirectory directory)
+        {
+            var made = DirectoryUtils.CreateInventoryWindow(19, 14, true);
+            GameItem box = directory.Empty().SetContentWindow(made.Item1)
+                .SetSpriteAndShapeFromMod(GunsmithMod.ModId, DeliveryCaseSprite);
+            box.name = G009Texts.ItemName(DeliveryCaseId);
+            box.shortDescription = G009Texts.ItemDescription(DeliveryCaseId);
+            box.unitValue = DeliveryCaseValue;
+            box.EnableTag("IMPORTANT_TAG", false);
+            box.EnableTag("CONTAINER_TAG", false);
+            box.SetGameItemType("STORAGE");
+            ContainerHelper.AddContainerTooltipTag(box);
+            AudioHelper.InitCase(box);
+            box.mayInventoryAddItemFunc = MayMoveCase;
+            made.Item2.EnableTag("NO_HOPPER_INVENTORY_TAG");
+            made.Item2.mayInventoryAddItemFunc = MayPack;
+            made.Item1.SetTitle(box.name);
+            made.Item1.Validate();
+            return box;
+        }
+
+        private static bool MayStoreAmmo(GameItem item, GameInventory target)
+        {
+            return item != null && GeneralHelper.IsItemOwned(item) && !item.IsTag("PRINTER_CHIP_TAG")
+                && (item.IsGameItemType("AMMUNITION") || AmmoSupplies.Contains(item.identifier));
+        }
+
         private static GameItem CreateAmmoBox(ModItemDirectory directory)
         {
             var made = DirectoryUtils.CreateInventoryWindow(AmmoBoxSize, AmmoBoxSize, true);
             PixelWindow window = made.Item1;
             GameInventory inside = made.Item2;
             GameItem box = directory.Empty().SetContentWindow(window).SetSpriteAndShapeFromMod(GunsmithMod.ModId, AmmoBoxClosed);
-            box.name = Text.Pick("弹药盒", "Ammo Box");
-            box.shortDescription = Text.Pick("存放弹药的金属盒，里面 6×6 格，只能放弹药。", "A metal box for ammunition, 6 × 6 cells inside. It takes nothing but ammunition.");
+            box.name = G009Texts.ItemName(AmmoBoxId);
+            box.shortDescription = G009Texts.ItemDescription(AmmoBoxId);
             box.unitValue = AmmoBoxValue;
             box.EnableTag("IMPORTANT_TAG", false);
             box.EnableTag("CONTAINER_TAG", false);
@@ -199,14 +258,16 @@ namespace GunsmithExpansion
             AudioHelper.InitCase(box);
             window.SetTitle(box.name);
             window.Validate();
-            inside.mayInventoryAddItemFunc = (Func<GameItem, GameInventory, bool>)Delegate.Combine(inside.mayInventoryAddItemFunc,
-                new Func<GameItem, GameInventory, bool>((item, target) => item != null && item.IsGameItemType("AMMUNITION") && GeneralHelper.IsItemOwned(item)));
+            inside.mayInventoryAddItemFunc = MayStoreAmmo;
             inside.EnableTag("NO_HOPPER_INVENTORY_TAG");
             window.openCallback = (Action)Delegate.Combine(window.openCallback, new Action(() => box.SetSpriteAndShapeFromMod(GunsmithMod.ModId, AmmoBoxOpen)));
             window.closeCallback = (Action)Delegate.Combine(window.closeCallback, new Action(() => box.SetSpriteAndShapeFromMod(GunsmithMod.ModId, AmmoBoxClosed)));
             box.onLoaded = (Action<GameItem>)Delegate.Combine(box.onLoaded, new Action<GameItem>(b =>
             {
-                if (b != null && (b.contentWindow == null || !b.contentWindow.IsVisible()))
+                if (b == null)
+                    return;
+                b.shortDescription = G009Texts.ItemDescription(AmmoBoxId);
+                if (b.contentWindow == null || !b.contentWindow.IsVisible())
                     b.SetSpriteAndShapeFromMod(GunsmithMod.ModId, AmmoBoxClosed);
             }));
             return box;
@@ -219,6 +280,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(PixelWindow __instance)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__instance == null || __instance.parentItems == null)
                 return;
             foreach (GameItem item in __instance.parentItems)

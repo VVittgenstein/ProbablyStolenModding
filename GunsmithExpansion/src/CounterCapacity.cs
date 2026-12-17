@@ -11,7 +11,7 @@ namespace GunsmithExpansion
         private const string SettingKey = "auto_expand_counter";
         private static ConfigEntry<bool> expandEntry;
 
-        internal static bool Enabled { get { return expandEntry == null || expandEntry.Value; } }
+        internal static bool Enabled { get { return !GunsmithMod.VanillaReplaceOnlyMode && (expandEntry == null || expandEntry.Value); } }
 
         internal static void DefineSettings()
         {
@@ -44,10 +44,7 @@ namespace GunsmithExpansion
                 GameItem item = all[i];
                 if (item == null || IsDestroyed(item) || item.useSpriteFromMod)
                     continue;
-                MountPoints mp;
-                if (string.IsNullOrEmpty(item.identifier)
-                    || !Mounts.Guns.TryGetValue(item.identifier, out mp)
-                    || !mp.Vanilla)
+                if (!GameGunLevels.Visual(item.identifier, out var host, out bool frame) || frame || !host.Moddable)
                     continue;
                 if (!HasShapeModifyingChild(item))
                     continue;
@@ -272,6 +269,7 @@ namespace GunsmithExpansion
         [HarmonyPriority(Priority.Last)]
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 CounterCapacity.AlignVanillaGunsAfterLoad();

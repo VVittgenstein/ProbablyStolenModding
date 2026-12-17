@@ -56,11 +56,13 @@ namespace GunsmithExpansion
     {
         private static void Prefix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             ShowcaseBudgets.Pending = ShowcaseBudgets.SelfDefense();
         }
 
         private static Exception Finalizer(Exception __exception)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return __exception;
             ShowcaseBudgets.Pending = 0;
             return __exception;
         }
@@ -71,11 +73,13 @@ namespace GunsmithExpansion
     {
         private static void Prefix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             ShowcaseBudgets.Pending = ShowcaseBudgets.Contractor();
         }
 
         private static Exception Finalizer(Exception __exception)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return __exception;
             ShowcaseBudgets.Pending = 0;
             return __exception;
         }
@@ -86,6 +90,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(ref int budget)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (ShowcaseBudgets.Pending <= 0)
                 return;
             budget = ShowcaseBudgets.Pending;

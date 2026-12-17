@@ -374,6 +374,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(GunOrderRequirement __instance, GameItem item, ref bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (!Requirements.IsOwn(__instance))
                 return true;
             __result = Requirements.IsMet(__instance, item);
@@ -386,6 +387,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(GunOrderRequirement __instance, ref string __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (!Requirements.IsOwn(__instance))
                 return true;
             __result = Requirements.DisplayName(__instance);
@@ -398,6 +400,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(GunOrderRequirement requirement, bool met, GameItem gun, ref string __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (!Requirements.IsOwn(requirement))
                 return true;
             __result = Requirements.Suffix(requirement, met, gun);

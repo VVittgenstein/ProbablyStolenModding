@@ -262,7 +262,7 @@ namespace GunsmithExpansion
             return p.Party.AllFixed && p.Party.Orders[p.Party.Orders.Count - 1] == order;
         }
 
-        // The gun has a gun mod window (Items.CreateGun): only those with no slot at all, and not the revolver with its special slot.
+        // Only hosts with a usable slot can receive modification service.
         private static bool TakesMods(GunDef d)
         {
             string[] open;
@@ -641,6 +641,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GunOrderData __instance, GameItem gun, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             __result = RepairOrders.CapTotal(__instance, gun, __result);
         }
     }
@@ -651,6 +652,7 @@ namespace GunsmithExpansion
         [HarmonyPriority(Priority.Last)]
         private static void Prefix(GunOrderData __instance, out (StoreClient client, int paid) __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) { __state = default; return; }
             GameItem gun = __instance.isServiceOrder ? __instance.GetPlacedServiceGun() : null;
             StoreClient client = gun != null ? RepairOrders.BudgetCustomer(__instance, gun) : null;
             __state = (client, client != null ? __instance.GetTotalReward(gun) : 0);
@@ -659,6 +661,7 @@ namespace GunsmithExpansion
         // Deduct only after the game's ModCash and before the negotiation window requests the next gun.
         private static void Postfix((StoreClient client, int paid) __state, bool __runOriginal)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__runOriginal && __state.client != null)
                 __state.client.OverrideBudget(Math.Max(0, RepairOrders.RemainingBudget(__state.client) - __state.paid));
         }
@@ -669,6 +672,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(StoreClient storeClient)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (storeClient == null || !RepairOrders.IsRepairOrder(storeClient.gunOrderData))
                 return true;
             RepairOrders.PresentServiceGun(storeClient);
@@ -683,6 +687,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GunOrderData __instance, GameItem __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (!Faults.IsModGun(__result))
                 return;
             if (ModOrders.IsModOrder(__instance) || (__instance.baseReward > 0 && !RepairOrders.IsRepairOrder(__instance)))
@@ -697,6 +702,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GunOrderData __instance, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (!__instance.isServiceOrder)
                 return;
             GameItem gun = __instance.GetPlacedServiceGun();
@@ -711,6 +717,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GunOrderRequirement __instance, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (Requirements.IsRepairFee(__instance))
             {
                 __result = RepairOrders.Bargained(Certificates.Fee());
@@ -733,6 +740,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(StoreClient storeClient, ref Dialogue __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             Dialogue next = RepairOrders.NextGunLines(storeClient);
             if (next == null)
                 return true;
@@ -747,6 +755,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient storeClient, ref string __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (storeClient != null && RepairOrders.IsRepairOrder(storeClient.gunOrderData))
                 __result = Text.Pick("修枪订单", "Gun repair order");
         }

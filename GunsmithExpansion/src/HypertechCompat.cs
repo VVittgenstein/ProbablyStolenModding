@@ -58,6 +58,7 @@ namespace GunsmithExpansion
         [HarmonyPriority(Priority.First)]
         private static void Prefix(out GameItem[] __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) { __state = default; return; }
             if (!HypertechCompat.Active)
             {
                 __state = null;
@@ -71,6 +72,7 @@ namespace GunsmithExpansion
         [HarmonyPriority(Priority.First)]
         private static void Postfix(GameItem targetItem, bool __runOriginal, GameItem[] __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__state != null && !__runOriginal && Faults.IsModGun(targetItem))
                 HypertechCompat.ReplacedUseTarget = targetItem;
         }
@@ -78,6 +80,7 @@ namespace GunsmithExpansion
         // Runs after every postfix of the call, that mod's too.
         private static void Finalizer(GameItem[] __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__state != null)
                 HypertechCompat.ReplacedUseTarget = __state[0];
         }
@@ -90,6 +93,7 @@ namespace GunsmithExpansion
         [HarmonyPriority(Priority.First)]
         private static bool Prefix(GameItem targetItem)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (targetItem == null || targetItem != HypertechCompat.ReplacedUseTarget)
                 return true;
             GunsmithMod.Log(targetItem.identifier + " kept whole: a take-apart after a use that took the place of the game's (Hypertech Storage Bay Expansion compatibility)");

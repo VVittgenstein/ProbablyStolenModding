@@ -416,6 +416,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             GunSupply.AddPoliceStock(__result);
         }
     }
@@ -425,6 +426,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             GunSupply.AddThiefGun(__result);
         }
     }
@@ -434,6 +436,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             GunSupply.AddThiefGun(__result);
         }
     }
@@ -443,6 +446,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             GunSupply.AddScavengerParts(__result);
         }
     }
@@ -454,6 +458,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(GameItem gameItem, float luckMult)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             GunSupply.FillCrate(gameItem, luckMult, GunSupply.SecurityCratePercent, "security");
             Ammo.FillCrate(gameItem, false);
         }
@@ -464,6 +469,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(GameItem gameItem, float luckMult)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             GunSupply.FillCrate(gameItem, luckMult, GunSupply.EvidenceCratePercent, "evidence");
             Ammo.FillCrate(gameItem, true);
         }
@@ -540,6 +546,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             ModulePity.Attach(__result);
             RepairGoods.Stock(__result);
             Cabinets.StockRetired(__result);
@@ -552,6 +559,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem gameItem, bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__result)
                 ModulePity.OnPlaced(gameItem);
         }

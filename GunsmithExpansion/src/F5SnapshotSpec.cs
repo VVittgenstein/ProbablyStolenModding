@@ -39,6 +39,8 @@ namespace GunsmithExpansion
         private const string PlanTag = "ModOrders.plans";
         private const string CourierTag = "Contracts.couriers";
         private const string CollectionTag = "Collection.orders";
+        private const string SettledTag = "Reservations.settled";
+        private const string InspectedTag = "Stolen.inspected";
 
         private static bool tableProblemLogged;
 
@@ -203,8 +205,7 @@ namespace GunsmithExpansion
         // Keys (spec v1, section 8): F5 Quick Save Plus writes only the key of a definition of the catalog that customers
         // reach, and on load takes the live definition for it. These are GunDef (the gun of a repair or modification order's
         // plan, the gun of a reservation offer's choice, the gun a thief, petty thief or scavenger brings after his stock),
-        // Ammo.Family (the rounds the lower level gunsmith and thieves bring) and Reloader.Die (the die the retired gunsmith
-        // brings). GunDef has readonly fields and no parameterless constructor, so F5 Quick Save Plus could not make a copy;
+        // and Ammo.Family (vendor stock). GunDef has readonly fields and no parameterless constructor, so F5 Quick Save Plus could not make a copy;
         // the 2077 Add-On's guns are GunDefs of AddOn2077.Guns, a list outside the static arrays. The key is the definition's
         // id, and it is given only for the object the same lookup finds again, so a definition outside the catalog is never
         // replaced by another one with its id. F5 Quick Save Plus copies the other objects of this mod (null).
@@ -217,9 +218,6 @@ namespace GunsmithExpansion
             var family = o as Ammo.Family;
             if (family != null)
                 return ReferenceEquals(FindFamily(family.Id), family) ? family.Id : null;
-            var die = o as Reloader.Die;
-            if (die != null)
-                return ReferenceEquals(FindDie(die.Id), die) ? die.Id : null;
             return null;
         }
 
@@ -234,14 +232,12 @@ namespace GunsmithExpansion
                 return RepairOrders.Find(key);
             if (type == typeof(Ammo.Family))
                 return FindFamily(key);
-            if (type == typeof(Reloader.Die))
-                return FindDie(key);
             return null;
         }
 
         private static Ammo.Family FindFamily(string id)
         {
-            foreach (Ammo.Family f in Ammo.Families)
+            foreach (Ammo.Family f in Ammo.StockFamilies)
             {
                 if (f.Id == id)
                     return f;
@@ -249,19 +245,10 @@ namespace GunsmithExpansion
             return null;
         }
 
-        private static Reloader.Die FindDie(string id)
-        {
-            foreach (Reloader.Die d in Reloader.Dies)
-            {
-                if (d.Id == id)
-                    return d;
-            }
-            return null;
-        }
-
         // Extra data (spec v1, section 9). F5 Quick Save Plus asks for it for every game object its snapshot creates anew
         // on load, and gives it back with the new object at the first shutter update, before any customer is put back. Of the
-        // tables of this mod keyed by game objects, three change what a restored customer does:
+        // weak tables, also keep the completed-sale marker and the current seller's inspected item.
+        // Never serialize UI delegates or slot nodes. The item factory recreates the inventory graph.
         //   - ModOrders.plans: when the game makes the service gun at the end of the greeting
         //     (StoreClientListGun.OnOrderGreetingEnd, GunOrderData.CreateServiceGun), ModOrders.OnServiceGunCreated puts the
         //     stat the customer names first; without the plan, a modification order saved before its gun was on the counter
@@ -284,10 +271,17 @@ namespace GunsmithExpansion
         // index so that the same theme comes back. Null when the object has no entry.
         private static object SaveExtra(object owner)
         {
+            if (owner is StoreClient client)
+            {
+                GameItem gun = Stolen.InspectedGun(client);
+                return gun == null ? null : new List<object> { InspectedTag, gun };
+            }
             var order = owner as GunOrderData;
             if (order == null)
                 return null;
             List<object> entries = null;
+            if (Reservations.IsSettled(order))
+                AddEntry(ref entries, SettledTag, true);
             ModOrders.Plan plan = ModOrders.PlanOf(order);
             if (plan != null)
                 AddEntry(ref entries, PlanTag, plan);
@@ -321,6 +315,13 @@ namespace GunsmithExpansion
         {
             var order = owner as GunOrderData;
             var entries = value as IList;
+            if (owner is StoreClient client && entries != null && entries.Count == 2 &&
+                entries[0] as string == InspectedTag && entries[1] is GameItem gun)
+            {
+                Stolen.RestoreInspected(client, gun);
+                return;
+            }
+            bool settled = false;
             if (order == null || entries == null || entries.Count == 0 || entries.Count % 2 != 0)
                 throw new ArgumentException("extra data of " + GunsmithMod.ModId + " takes a gun order and tag and value pairs");
             ModOrders.Plan plan = null;
@@ -330,7 +331,9 @@ namespace GunsmithExpansion
             {
                 string tag = entries[i] as string;
                 object entry = entries[i + 1];
-                if (tag == PlanTag && plan == null && entry is ModOrders.Plan)
+                if (tag == SettledTag && !settled && entry is bool && (bool)entry)
+                    settled = true;
+                else if (tag == PlanTag && plan == null && entry is ModOrders.Plan)
                     plan = (ModOrders.Plan)entry;
                 else if (tag == CourierTag && courier == null && entry is Contracts.Courier)
                     courier = (Contracts.Courier)entry;
@@ -339,6 +342,8 @@ namespace GunsmithExpansion
                 else
                     throw new ArgumentException("extra data of " + GunsmithMod.ModId + " has an entry it cannot take: " + (tag ?? "no tag"));
             }
+            if (settled)
+                Reservations.RestoreSettled(order);
             if (plan != null)
                 ModOrders.PutPlan(order, plan);
             if (courier != null)

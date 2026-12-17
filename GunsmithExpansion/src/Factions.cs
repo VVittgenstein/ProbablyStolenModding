@@ -51,11 +51,9 @@ namespace GunsmithExpansion
             get { return ModHelper.GetModDataInt(GunsmithMod.ModId, SoldKey, 0); }
         }
 
-        // Before GunOrderData.OnOrderAccepted: a gun sold to a revolution buyer.
-        internal static void OnOrderAccepted(GunOrderData order)
+        // The client is captured while the delivered gun and its order are still present.
+        internal static void OnOrderAccepted(GunOrderData order, StoreClient client)
         {
-            StoreClientInstance current = PlayerStore.Instance != null ? PlayerStore.Instance.currentClientInstance : null;
-            StoreClient client = current != null ? current.GetClientBlueprint() : null;
             if (order == null || order.isServiceOrder || client == null || client.clientFaction != "FACTION_REVOLUTION")
                 return;
             ModHelper.SetModDataInt(GunsmithMod.ModId, SoldKey, RevolutionGuns + 1);
@@ -88,6 +86,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(StoreOperationManager __instance)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Factions.WeightMobilization(__instance.availableOperations);
         }
     }

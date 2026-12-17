@@ -5,20 +5,6 @@ using HarmonyLib;
 
 namespace GunsmithExpansion
 {
-    // T-013 (current/T-013.md; final-strategy 300 to 306 and 329 to 361): the independent arms dealer Yuri Lincoln, his daughter
-    // Ava Lincoln, who takes his place on his days off (305, 330), and his shop Lincoln Arms (350 ⑤). This file keeps what the
-    // store's save knows of them, in PlayerStore.modData:
-    //   - lincoln_introduced: his first visit is done (306), which opens the shop at night and is when he leaves his card (333).
-    //   - lincoln_spent and lincoln_gun_sales: the credits paid to him (at the shop and on 3955) and the credits of the guns the
-    //     store sold (338). Favor (342 ①) is spent / 100 + gun sales / 500 points, kept exact and shown to the hundredth.
-    //   - lincoln_notified: the highest level already told in the corner (342 ①: only the first time Lv.1 to Lv.4 is reached).
-    //   - lincoln_greeted_yuri and lincoln_greeted_ava: the highest level whose first night lines each has said (4-1, 5-1 of the
-    //     dialogue draft); lincoln_ava_met: the player has met Ava (on a delivery or at night).
-    //   - lincoln_off_<n>: Yuri's day off in days 7n+1 to 7n+7, from n = 1 (350 ④: none in days 1 to 7, one random day in every 7
-    //     from day 8, drawn once and kept, so loading does not change it).
-    // Agent's arrangements (not confirmed by yzz): gun sales count from his first visit on, so that the level is not told before
-    // the player has met him; a save of any version gets his first visit the day after loading when it is past day 3 (306 names
-    // the saves with the version record; for the others nothing was said).
     internal static class Lincoln
     {
         internal const long Number = 3955;
@@ -26,8 +12,7 @@ namespace GunsmithExpansion
         internal const string DealerPortrait = "gse_arms_dealer";
         internal const string DaughterPortrait = "gse_arms_dealer_daughter";
         internal static readonly int[] Thresholds = { 0, 10, 30, 60, 100 };
-        internal static readonly int[] DiscountPercent = { 0, 0, 5, 8, 10 };
-        internal static readonly int[] PhoneWeekly = { 0, 3, 3, 4, 5 };
+        internal static readonly int[] PhoneWeekly = { 0, 2, 3, 4, 5 };
         internal const int CreditsPerPointSpent = 100;
         internal const int CreditsPerPointSold = 500;
 
@@ -68,21 +53,22 @@ namespace GunsmithExpansion
 
         internal static void SetIntroduced()
         {
+            if (!G009UISystems.Active || Introduced()) return;
             ModHelper.SetModDataBool(GunsmithMod.ModId, IntroducedKey, true);
+            if (Level() >= 1) LincolnPhone.EnsureContact();
             GunsmithMod.Log("Yuri Lincoln introduced on day " + Day());
         }
 
-        // Favor in 1/500 points: a credit spent with him is 5, a credit of guns sold 1.
-        private static long Units()
+        private const string QuestKey = "lincoln_quest_loyalty";
+
+        // Keep the sale remainder in lifetime credits, including across save/load.
+        internal static int Hundredths()
         {
             long spent = Math.Max(0, ModHelper.GetModDataInt(GunsmithMod.ModId, SpentKey, 0));
             long sold = Math.Max(0, ModHelper.GetModDataInt(GunsmithMod.ModId, SalesKey, 0));
-            return spent * (CreditsPerPointSold / CreditsPerPointSpent) + sold;
-        }
-
-        internal static int Hundredths()
-        {
-            return (int)Math.Min(int.MaxValue, Units() * 100 / CreditsPerPointSold);
+            long quests = ModHelper.GetModDataInt(GunsmithMod.ModId, QuestKey, 0);
+            long units = spent * 100 / CreditsPerPointSpent + sold * 100 / CreditsPerPointSold + quests;
+            return (int)Math.Max(0L, Math.Min(int.MaxValue, units));
         }
 
         internal static string PointsText()
@@ -93,24 +79,37 @@ namespace GunsmithExpansion
 
         internal static int Level()
         {
-            long units = Units();
-            int level = 0;
-            for (int i = 1; i < Thresholds.Length; i++)
-            {
-                if (units >= (long)Thresholds[i] * CreditsPerPointSold)
-                    level = i;
-            }
-            return level;
+            int score = Hundredths();
+            for (int i = Thresholds.Length - 1; i > 0; i--)
+                if (score >= Thresholds[i] * 100) return i;
+            return 0;
         }
 
-        internal static int Discount()
+        internal static int DiscountPercent() { return G009Data.LincolnDiscountPctByLevel[Level()]; }
+        internal static int Discount() { return DiscountPercent(); }
+        internal static int WeeklyPhoneItems() { return PhoneWeekly[Level()]; }
+        internal static int RestockInterval() { return G009Data.LincolnRestockIntervalByLevel[Level()]; }
+
+        internal static void ApplyLoyaltyPenalty(int lossHundredths)
         {
-            return DiscountPercent[Level()];
+            if (!G009UISystems.Active) return;
+            int old = Hundredths();
+            int floor = Thresholds[Level()] * 100;
+            AdjustQuest((int)Math.Max(floor, old - Math.Abs((long)lossHundredths)) - old);
         }
 
-        internal static int WeeklyPhoneItems()
+        internal static void AddQuestLoyalty(int gainHundredths)
         {
-            return PhoneWeekly[Level()];
+            if (!G009UISystems.Active || gainHundredths <= 0) return;
+            int level = Level();
+            AdjustQuest(gainHundredths);
+            AfterChange(level);
+        }
+
+        private static void AdjustQuest(int delta)
+        {
+            long total = (long)ModHelper.GetModDataInt(GunsmithMod.ModId, QuestKey, 0) + delta;
+            ModHelper.SetModDataInt(GunsmithMod.ModId, QuestKey, (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, total)));
         }
 
         internal static string StatusLine()
@@ -121,7 +120,7 @@ namespace GunsmithExpansion
         // Credits paid to him, at the shop (LincolnShop.OnBought) or on 3955 (LincolnPhone).
         internal static void AddSpent(int credits, string what)
         {
-            if (credits <= 0)
+            if (!G009UISystems.Active || credits <= 0)
                 return;
             int before = Level();
             int total = Add(SpentKey, credits);
@@ -132,7 +131,7 @@ namespace GunsmithExpansion
         // Credits of a gun the store sold (338): at the counter, a custom order, a reservation picked up, a contract's gun.
         internal static void AddGunSale(int credits, string what)
         {
-            if (credits <= 0 || !Introduced())
+            if (!G009UISystems.Active || credits <= 0 || !Introduced())
                 return;
             int before = Level();
             int total = Add(SalesKey, credits);
@@ -153,6 +152,7 @@ namespace GunsmithExpansion
             int now = Level();
             if (now <= before)
                 return;
+            LincolnGoods.OnLevelChanged(now);
             int told = ModHelper.GetModDataInt(GunsmithMod.ModId, NotifiedKey, 0);
             if (now > told)
             {
@@ -176,6 +176,7 @@ namespace GunsmithExpansion
 
         internal static void SetGreeted(bool ava, int level)
         {
+            if (!G009UISystems.Active) return;
             ModHelper.SetModDataInt(GunsmithMod.ModId, ava ? GreetedAvaKey : GreetedYuriKey, level);
         }
 
@@ -186,6 +187,7 @@ namespace GunsmithExpansion
 
         internal static void SetAvaMet()
         {
+            if (!G009UISystems.Active) return;
             ModHelper.SetModDataBool(GunsmithMod.ModId, AvaMetKey, true);
         }
 
@@ -197,13 +199,14 @@ namespace GunsmithExpansion
 
         internal static bool AvaOnDuty(int day)
         {
-            if (day < 8)
+            if (!G009UISystems.Active || day < 8)
                 return false;
             return DayOff((day - 1) / 7) == day;
         }
 
         internal static int DayOff(int period)
         {
+            if (!G009UISystems.Active || period < 1) return 0;
             string key = OffPrefix + period.ToString(CultureInfo.InvariantCulture);
             int first = period * 7 + 1;
             int day = ModHelper.GetModDataInt(GunsmithMod.ModId, key, 0);
@@ -232,7 +235,7 @@ namespace GunsmithExpansion
         internal static void OnNight()
         {
             PlayerStore store = PlayerStore.Instance;
-            if (store == null || Introduced() || Day() < FirstVisitDay - 1)
+            if (!G009UISystems.Active || store == null || Introduced() || Day() < FirstVisitDay - 1)
                 return;
             if (store.futurStoreClientIdQueue != null && store.futurStoreClientIdQueue.Contains(LincolnVisits.IntroId))
                 return;
@@ -243,7 +246,7 @@ namespace GunsmithExpansion
         // A save loaded on or after day 3 that never received him: he comes the next day (the night queues him). Nothing else to do here.
         internal static void OnGameLoaded()
         {
-            if (PlayerStore.HasInstance && Level() >= 1)
+            if (G009UISystems.Active && PlayerStore.HasInstance && Introduced() && Level() >= 1)
                 LincolnPhone.EnsureContact();
         }
 
@@ -274,25 +277,6 @@ namespace GunsmithExpansion
             if (guns > 0)
                 AddGunSale((int)Math.Min(price, price * guns / all), "guns in a cabinet sold at the counter");
         }
-
-        // Gun orders (338): custom orders, reservations picked up (deposit and the rest together), contract guns; not repair or
-        // service orders. Called before GunOrderData.OnOrderAccepted pays (OrderAcceptedPatch), while the gun is the one on the counter.
-        internal static void OnOrderAccepted(GunOrderData order)
-        {
-            if (order == null || order.isServiceOrder)
-                return;
-            GameItem gun = GunOrderData.ResolveOrderGun();
-            if (gun == null)
-                return;
-            int reward = order.GetTotalReward(gun);
-            Reservations.Reservation r = Reservations.PickupOf(order);
-            if (r != null)
-                AddGunSale(reward + Math.Max(0, r.Deposit), "reservation picked up");
-            else if (Contracts.IsCourierOrder(order))
-                AddGunSale(reward, "contract gun");
-            else
-                AddGunSale(reward, "gun order");
-        }
     }
 
     [HarmonyPatch(typeof(StoreClient), nameof(StoreClient.OnItemBought))]
@@ -300,6 +284,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem item, int cost)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 Lincoln.OnClientBought(item, cost);
@@ -316,10 +301,10 @@ namespace GunsmithExpansion
     {
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 Lincoln.OnNight();
-                LincolnPhone.OnNight();
                 BlindBoxes.OnNight();
             }
             catch (Exception e)

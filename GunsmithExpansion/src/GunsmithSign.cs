@@ -211,6 +211,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(string identifier, ref string __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (identifier != GunsmithSign.ClientId)
                 return true;
             __result = Text.Pick("枪匠灯牌的顾客", "Gunsmith sign customer");
@@ -228,6 +229,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(ClienteleUIManager __instance)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 if (__instance == null || __instance.normalCustomerTMP == null || string.IsNullOrEmpty(__instance.normalCustomerTMP.text)

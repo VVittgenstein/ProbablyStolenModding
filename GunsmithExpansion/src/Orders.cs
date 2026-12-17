@@ -42,6 +42,7 @@ namespace GunsmithExpansion
             { "狩猎步枪", new[] { "我在外环打猎用", "I hunt out on the outer ring" } },
             { "杠杆步枪", new[] { "我打猎用，也拿来防身", "I hunt with it and keep myself safe with it" } },
             { "中间威力步枪", new[] { "是我干护卫用的", "I work security" } },
+            { "突击步枪", new[] { "是我干护卫用的", "I work security" } },
             { "全威力步枪", new[] { "我拿来远距离压制", "I need to hold people off at range" } },
             { "精确步枪", new[] { "我在高处盯街用", "I watch a street from high up" } },
             { "机枪", new[] { "是我们小队压制火力用的", "My crew relies on it to keep heads down" } },
@@ -89,7 +90,7 @@ namespace GunsmithExpansion
                 if (!best.TryGetValue(slot, out b))
                     best[slot] = b = new int[Stats.Length];
                 for (int i = 0; i < Stats.Length; i++)
-                    b[i] = Math.Max(b[i], d.Stats[i] * m.Stats[i] / 100 + Items.Base(m.Stats[i]));
+                    b[i] = Math.Max(b[i], d.Stats[i] * m.Stats[i] / 100 + m.FlatStats[i]);
             }
             var raise = new int[Stats.Length];
             foreach (int[] b in best.Values)
@@ -201,6 +202,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(ref GunOrderData order)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (GunsmithSign.PlainBuyer)
                 return;
             ModOrders.TryConvert(order);
@@ -209,6 +211,7 @@ namespace GunsmithExpansion
 
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (!GunsmithSign.PlainBuyer)
                 NewCustomers.Dress(__result);
         }
@@ -219,6 +222,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(ref GunOrderData order)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (GunsmithSign.PlainBuyer)
                 return;
             ModOrders.TryConvert(order);
@@ -227,6 +231,7 @@ namespace GunsmithExpansion
 
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (!GunsmithSign.PlainBuyer)
                 NewCustomers.Dress(__result);
         }
@@ -237,6 +242,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(ref GunOrderData order)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (GunsmithSign.PlainBuyer)
                 return;
             ModOrders.TryConvert(order);

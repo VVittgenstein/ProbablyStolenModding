@@ -30,8 +30,11 @@ namespace GunsmithExpansion
             {
                 if (__instance == null || UISettings.current == null)
                     return;
-                int trimTop = ItemShapes.GetTrimTop(__instance);
-                Vector2Int offset = ItemShapes.GridPixelOffset(__instance);
+                Mounting.RenderBody(__instance, __instance.background, __instance.fakeBackground);
+                Mounting.OrderRearLayers(__instance, ___spriteMods, ___fakeSpriteMods);
+                bool fitted = Mounting.CompositeOffset(__instance, out Vector2Int offset);
+                int trimTop = fitted ? 0 : ItemShapes.GetTrimTop(__instance);
+                if (!fitted) offset = ItemShapes.GridPixelOffset(__instance);
                 if (__instance.modifiedYOrigin == 0 && trimTop == 0 && offset.x == 0 && offset.y == 0)
                     return;
 

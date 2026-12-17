@@ -19,6 +19,7 @@ namespace GunsmithExpansion
 
         internal static int Ensure()
         {
+            if (!G009UISystems.Active) return 0;
             var ui = DialoguePhoneUIManager.Instance;
             if (ui == null || ui.dialogChoiceBubbles == null || ui.dialogChoiceBubbles.Count < 3) return 0;
             var bubbles = ui.dialogChoiceBubbles;
@@ -267,6 +268,7 @@ namespace GunsmithExpansion
         private Rect previousArea;
         private void LateUpdate()
         {
+            if (!G009UISystems.Active) return;
             Vector4 next = PhoneChoices.LayoutKey();
             Rect area = PhoneChoices.AvailableArea();
             if (next.x != previous.x || next.y != previous.y || Mathf.Abs(next.z - previous.z) > 0.002f || Mathf.Abs(next.w - previous.w) > 0.002f

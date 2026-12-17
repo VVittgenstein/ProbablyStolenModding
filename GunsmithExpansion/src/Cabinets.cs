@@ -465,6 +465,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem addedItem, GameItem parentItem, ref bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (!__result && parentItem?.identifier == "hypertech_bay"
                 && (addedItem?.identifier == Cabinets.SmallId || addedItem?.identifier == Cabinets.LargeId))
                 __result = true;
@@ -476,6 +477,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(string type, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             foreach (GameItem gun in Cabinets.DisplayedGuns())
             {
                 if (gun.GetGameItemType().Contains(type))
@@ -489,6 +491,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(string type, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             foreach (GameItem gun in Cabinets.DisplayedGuns())
             {
                 if (gun.GetGameItemType().Contains(type))
@@ -506,6 +509,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(ref List<GameItem> items)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (items == null || items.Count == 0 || EmporiumEntry.Instance == null || EmporiumEntry.Instance.showcaseElement == null)
                 return;
             GameInventory showcase = EmporiumEntry.Instance.showcaseElement;
@@ -533,6 +537,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(ref bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__result)
                 return;
             foreach (GameItem gun in Cabinets.DisplayedGuns())
@@ -551,6 +556,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(ref bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__result)
                 return;
             foreach (GameItem gun in Cabinets.DisplayedGuns())
@@ -571,6 +577,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem __instance)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 if (Cabinets.IsCabinet(__instance))
@@ -595,6 +602,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(ref GameItem __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (EmporiumEntry.Instance == null || EmporiumEntry.Instance.showcaseElement == null)
                 return true;
             foreach (GameItem item in EmporiumEntry.Instance.showcaseElement.childItems)
@@ -615,6 +623,7 @@ namespace GunsmithExpansion
 
         private static void Postfix(ref GameItem __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__result != null)
                 return;
             foreach (GameItem gun in Cabinets.DisplayedGuns())
@@ -634,6 +643,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(List<GameItem> __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 Cabinets.AddDumpFind(__result);

@@ -3,14 +3,17 @@
   <ID>GunsmithExpansion</ID>
   <Name>枪匠拓展（预览版） Gunsmith Expansion (Preview)</Name>
   <Author>dwqadad123</Author>
-  <ModVersion>0.8.4</ModVersion>
-  <Description>把当铺开成枪匠铺：127 把新枪和 70 个枪械配件，修枪、改枪、打印枪，走访林肯军火行，接下层居民、佣兵、上层收藏家和治安部的订单。支持中、英、俄、法、日五种语言。Turn your pawn shop into a gunsmith's: 127 new guns and 70 gun mods; repair, modify and print guns, visit Lincoln Arms, and take orders from Lower Level residents, mercenaries, Upper Level collectors and Security. Supports Chinese, English, Russian, French and Japanese. Превратите ломбард в оружейную мастерскую: 127 новых образцов оружия и 70 оружейных модулей; чините, модифицируйте и печатайте оружие, посещайте «Оружейную Линкольна», берите заказы у жителей Нижних уровней, наёмников, коллекционеров с Верхних уровней и Службы безопасности. Поддерживаются китайский, английский, русский, французский и японский языки.</Description>
+  <ModVersion>0.8.9</ModVersion>
+  <Description>把当铺开成枪匠铺。目录收录 151 把枪械和 2 件电击器，共 153 项主体，另有 130 项枪械配件。维修、改装和打印枪械，走访林肯军火行，承接下层居民、佣兵、上层收藏家和治安部的订单。支持中、英、俄、法、日、西六种语言。
+
+Turn your pawn shop into a gunsmith's workshop. The catalog covers 151 firearms and 2 electric stun devices (153 in total), plus 130 firearm accessories. Repair, modify and print guns, visit Lincoln Arms and take orders from Lower Level residents, mercenaries, Upper Level collectors and Security. Supports Chinese, English, Russian, French, Japanese and Spanish.
+
+Превратите ломбард в оружейную мастерскую. В каталоге 151 единица огнестрельного оружия и 2 электрошокера (всего 153 предмета), а также 130 оружейных модулей. Ремонтируйте, модифицируйте и печатайте оружие, посещайте «Оружейную Линкольна» и берите заказы у жителей Нижних уровней, наёмников, коллекционеров с Верхних уровней и Службы безопасности. Поддерживаются китайский, английский, русский, французский, японский и испанский языки.</Description>
   <GameVersions>
-    <Version>0.46D</Version>
+    <Version>1.0.1.5</Version>
   </GameVersions>
   <Prerequisites>
     <Mod>CorpPresence</Mod>
-    <Mod>vanilla_chem_ext</Mod>
     <Mod>PawnshopBillboards</Mod>
   </Prerequisites>
   <Assemblies>

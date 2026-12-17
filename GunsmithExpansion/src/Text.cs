@@ -4,9 +4,8 @@ using HarmonyLib;
 
 namespace GunsmithExpansion
 {
-    // Chinese texts when the game runs in Chinese; Russian, French or Japanese when it runs in one of these (src/TextRu.cs,
-    // src/TextFr.cs, src/TextJa.cs, looked up by the English text; an English text without a translation stays English);
-    // English otherwise. The Russian texts were added in 0.5.13 (VVittgenstein 2026-11-03, current/005 quotes 60 and 61),
+    // Use Chinese directly. Russian, French, Japanese and Spanish tables use the English text as their key.
+    // Missing translations fall back to English. The Russian texts were added in 0.5.13 (VVittgenstein 2026-11-03, current/005 quotes 60 and 61),
     // as in the other mods of this project; the French and Japanese ones are the translations of T-039 and T-015
     // (2026-11-22).
     internal static class Text
@@ -42,6 +41,11 @@ namespace GunsmithExpansion
             return Is(LanguageCode(), "ja");
         }
 
+        internal static bool Spanish()
+        {
+            return Is(LanguageCode(), "es");
+        }
+
         // Chinese or Japanese: no space between sentences, and the game's tooltip counts every character as wide (Lines).
         internal static bool Cjk()
         {
@@ -56,11 +60,11 @@ namespace GunsmithExpansion
             return Cjk() ? "。" : ".";
         }
 
-        // The code of the book language (src/Manual.cs): zh, ru, fr, ja, else en.
+        // The code of the book language (src/Manual.cs).
         internal static string BookLanguage()
         {
             string code = LanguageCode();
-            foreach (string language in new[] { "zh", "ru", "fr", "ja" })
+            foreach (string language in new[] { "zh", "ru", "fr", "ja", "es" })
             {
                 if (Is(code, language))
                     return language;
@@ -75,7 +79,10 @@ namespace GunsmithExpansion
                 return zh;
             if (en == null || code == null)
                 return en;
-            Dictionary<string, string> table = Is(code, "ru") ? TextRu.Texts : Is(code, "fr") ? TextFr.Texts : Is(code, "ja") ? TextJa.Texts : null;
+            Dictionary<string, string> table = Is(code, "ru") ? TextRu.Texts
+                : Is(code, "fr") ? TextFr.Texts
+                : Is(code, "ja") ? TextJa.Texts
+                : Is(code, "es") ? TextEs.Texts : null;
             string text;
             if (table != null && table.TryGetValue(en, out text))
                 return text;
@@ -102,6 +109,7 @@ namespace GunsmithExpansion
             { "手枪", "Pistols" }, { "左轮（含左轮卡宾）", "Revolvers and revolver carbines" }, { "小口径步枪", "Small-bore rifles" },
             { "老式与古董", "Old and antique guns" }, { "冲锋枪", "Submachine guns" }, { "霰弹枪", "Shotguns" }, { "手枪口径卡宾", "Pistol-caliber carbines" },
             { "狩猎步枪", "Hunting rifles" }, { "杠杆步枪", "Lever-action rifles" }, { "中间威力步枪", "Intermediate rifles" },
+            { "突击步枪", "Assault rifles" }, { "突击卡宾枪", "Assault carbines" }, { "电击工具", "Stun tools" },
             { "全威力步枪", "Full-power rifles" }, { "精确步枪", "Precision rifles" }, { "机枪", "Machine guns" },
             { "反器材步枪", "Anti-materiel rifles" }, { "重机枪", "Heavy machine guns" }, { "榴弹发射器", "Grenade launchers" },
         };
@@ -111,6 +119,50 @@ namespace GunsmithExpansion
         {
             string en;
             return Pick(zh, ClassNamesEn.TryGetValue(zh, out en) ? en : zh);
+        }
+
+        private static readonly Dictionary<string, string> ModCategoryNames = new Dictionary<string, string>
+        {
+            { "反射与全息瞄具", "Reflex and holographic sights" },
+            { "棱镜与突击瞄具", "Prism and assault sights" },
+            { "倍率瞄具", "Magnified scopes" },
+            { "导轨与转接座", "Rails and adapter mounts" },
+            { "镜座与导轨转接件", "Scope mounts and rail adapters" },
+            { "消音器", "Suppressors" },
+            { "枪口装置", "Muzzle devices" },
+            { "激光与照明", "Lasers and lights" },
+            { "前握把", "Foregrips" },
+            { "枪托", "Stocks" },
+            { "缓冲管与枪托转接件", "Buffer tubes and stock adapters" },
+            { "枪托与握把转接座", "Stock and grip adapters" },
+            { "手枪握把", "Pistol grips" },
+            { "护木", "Handguards" },
+            { "弹匣", "Magazines" },
+            { "机匣盖与机匣", "Dust covers and receivers" },
+            { "枪管、拉机柄及其他", "Barrels, charging handles and parts" },
+            { "内部零件", "Internal parts" },
+
+            // Legacy catalog and phone categories.
+            { "红点与全息", "Red dot and holographic sights" },
+            { "增倍镜", "Magnifiers" },
+            { "中倍率瞄具", "Medium-power sights" },
+            { "远距瞄准镜", "Long-range scopes" },
+            { "镜桥与底座", "Mounts and risers" },
+            { "前握把与止手", "Foregrips and handstops" },
+            { "两脚架与单脚架", "Bipods and monopods" },
+            { "战术灯与激光", "Lights and lasers" },
+            { "枪托与底盘", "Stocks and chassis" },
+            { "转换套件", "Conversion kits" },
+            { "弹匣与弹鼓", "Magazines and drums" },
+            { "握把", "Grips" },
+        };
+
+        internal static string ModCategoryName(string zh)
+        {
+            string en;
+            if (zh == null || !ModCategoryNames.TryGetValue(zh, out en))
+                return zh;
+            return Pick(zh == "红点与全息" ? "红点与全息瞄具" : zh, en);
         }
 
         // The game's current stat tags (GunHelper.UpdateCurrentGunStats) by the names its tooltips use.
@@ -142,25 +194,101 @@ namespace GunsmithExpansion
             }
         }
 
+        // The generated pairs use the exact English keys supplied by the 2077 Add-On.
+        private static readonly Dictionary<string, string[]> AddOn2077Names = G009Texts.AddOn2077Pairs("name");
+        private static readonly Dictionary<string, string[]> AddOn2077Descriptions = G009Texts.AddOn2077Pairs("desc");
+
+        internal static string GunName(GunDef d)
+        {
+            if (d == null)
+                return "";
+            string text;
+            if (!d.AddOn && G009Texts.TryGetWeaponName(d.Id, out text))
+                return text;
+            string[] pair;
+            if (d.AddOn && d.Id != null && (string.IsNullOrEmpty(d.NameZh) || string.IsNullOrEmpty(d.NameEn))
+                && AddOn2077Names.TryGetValue(d.Id, out pair))
+                return Pick(pair[0], pair[1]);
+            return Pick(d.NameZh, d.NameEn);
+        }
+
         internal static string GunDescription(string className)
         {
             string[] pair;
-            return Catalog.GunDescriptions.TryGetValue(className, out pair) ? Pick(pair[0], pair[1]) : "";
+            return className != null && Catalog.GunDescriptions.TryGetValue(className, out pair) ? Pick(pair[0], pair[1]) : "";
         }
 
         // One description for each gun (item 77; VVittgenstein 2026-11-05 and 2026-11-06, current/008 quotes 20 B, 25, 29): the gun's own text, or its class's while it has none.
         internal static string GunDescription(GunDef d)
         {
+            if (d == null)
+                return "";
             string[] pair;
-            if (d.AddOn && !string.IsNullOrEmpty(d.DescEn))
-                return Chinese() ? d.DescZh : Russian() && !string.IsNullOrEmpty(d.DescRu) ? d.DescRu : d.DescEn;
-            return Catalog.GunTexts.TryGetValue(d.Id, out pair) ? Pick(pair[0], pair[1]) : GunDescription(d.ClassName);
+            if (d.AddOn)
+            {
+                if (d.Id != null && AddOn2077Descriptions.TryGetValue(d.Id, out pair))
+                    return Pick(pair[0], pair[1]);
+                if (!string.IsNullOrEmpty(d.DescEn))
+                    return Pick(d.DescZh, d.DescEn);
+            }
+            string g009Desc;
+            if (G009Texts.TryGetWeaponDescription(d.Id, out g009Desc))
+                return g009Desc;
+            return d.Id != null && Catalog.GunTexts.TryGetValue(d.Id, out pair) ? Pick(pair[0], pair[1]) : GunDescription(d.ClassName);
+        }
+
+        internal static string ModName(ModDef d)
+        {
+            if (d == null)
+                return "";
+            string text;
+            if (G009Texts.TryGetAccessoryName(d.Id, out text))
+                return text;
+            return Pick(d.NameZh, d.NameEn);
+        }
+
+        internal static string ModDescription(ModDef d)
+        {
+            if (d == null)
+                return "";
+            string text;
+            if (G009Texts.TryGetAccessoryDescription(d.Id, out text))
+                return text;
+            // These legacy items have a more specific role than their current category.
+            if (d.Id == "gse_a035" || d.Id == "gse_a055")
+                return ModDescription("两脚架与单脚架");
+            if (d.Id == "gse_a075")
+                return ModDescription("红点与全息");
+            return ModDescription(d.Category);
         }
 
         internal static string ModDescription(string category)
         {
+            switch (category)
+            {
+                case "反射与全息瞄具": category = "红点与全息"; break;
+                case "棱镜与突击瞄具": category = "中倍率瞄具"; break;
+                case "倍率瞄具": category = "远距瞄准镜"; break;
+                case "镜座与导轨转接件": category = "镜桥与底座"; break;
+                case "前握把": category = "前握把与止手"; break;
+                case "两脚架": category = "两脚架与单脚架"; break;
+                case "激光与照明": category = "战术灯与激光"; break;
+                case "枪托": category = "枪托与底盘"; break;
+                case "手枪握把": category = "握把"; break;
+                case "弹匣": category = "弹匣与弹鼓"; break;
+                case "导轨与转接座":
+                    return Pick("可装配瞄具或战术配件的导轨与转接座。", "Rails and adapter mounts for optics or tactical accessories.");
+                case "缓冲管与枪托转接件":
+                    return Pick("连接机匣与枪托的缓冲管和转接件。", "Buffer tubes and adapters that connect the stock to the receiver.");
+                case "枪托与握把转接座":
+                    return Pick("为兼容的枪托和握把提供装配槽的转接座。", "Adapters with slots for compatible stocks and grips.");
+                case "机匣盖与机匣":
+                    return Pick("上机匣和机匣盖。部分型号带有上导轨。", "Upper receivers and dust covers. Some have a top rail.");
+                case "枪管、拉机柄及其他":
+                    return Pick("包括枪管、拉机柄、瞄具和功能改装件。", "This group includes barrels, charging handles, sights and conversion parts.");
+            }
             string[] pair;
-            return Catalog.ModDescriptions.TryGetValue(category, out pair) ? Pick(pair[0], pair[1]) : "";
+            return category != null && Catalog.ModDescriptions.TryGetValue(category, out pair) ? Pick(pair[0], pair[1]) : "";
         }
 
         // Fault names of final-strategy 15 and 17.

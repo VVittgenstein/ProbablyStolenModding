@@ -605,6 +605,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(List<ValueTuple<string, int, string>> __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__result == null)
                 return;
             try
@@ -624,6 +625,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(List<ValueTuple<string, int, string>> prediction, HashSet<string> spawnedIds)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Certificates.OnRolled(prediction, spawnedIds);
             GunsmithSign.OnRolled(prediction, spawnedIds);
         }
@@ -634,6 +636,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClientManager manager)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 Certificates.HandlePromotion(manager);
@@ -652,6 +655,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(RichTextBuilder builder, GameItem item)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 Certificates.AppendTooltip(builder, item);
@@ -668,6 +672,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Certificates.RegisterPortraits();
         }
     }
@@ -678,6 +683,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(string identifier, ref string __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             if (identifier == Certificates.ClientId)
             {
                 __result = Text.Pick("修枪顾客", "Repair customer");
@@ -698,12 +704,15 @@ namespace GunsmithExpansion
         }
     }
 
-    // Refurbishing with gun parts: the certificate's points on top of the game's chance.
+    // Only the certificate changes this intermediate chance. GunHelper.GetRepairChance
+    // adds PrecisionToolHelper.GetRepairBonus once (highest tool in the store) and caps at 100.
+    // TryRepairGun and TooltipUseHelper both call GetRepairChance.
     [HarmonyPatch(typeof(GunHelper), nameof(GunHelper.GetRefurbishChance))]
     internal static class RefurbishBonusPatch
     {
         private static void Postfix(ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__result > 0)
                 __result = Mathf.Min(100, __result + Certificates.RefurbishBonusPoints());
         }
@@ -717,6 +726,7 @@ namespace GunsmithExpansion
     {
         private static void Prefix(GameItem targetItem, out int __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) { __state = default; return; }
             __state = targetItem != null && targetItem.IsTag("ADV_GUN_TAG")
                 ? targetItem.GetTagReadonly("GUN_CURRENT_REPAIRBILITY_TAG").GetInt() + targetItem.GetTagReadonly("GUN_REPAIRBILITY_TAG").GetInt()
                 : 0;
@@ -724,6 +734,7 @@ namespace GunsmithExpansion
 
         private static void Postfix(GameItem targetItem, int __state)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (targetItem == null || !targetItem.IsTag("ADV_GUN_TAG") || targetItem.GetTagReadonly("GUN_CURRENT_REPAIRBILITY_TAG").GetInt() == 0)
                 return;
             int kept = __state;

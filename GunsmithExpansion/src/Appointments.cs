@@ -30,6 +30,7 @@ namespace GunsmithExpansion
                     if (sale?.clientId == LegacyId)
                         sale.CanReturn = sale.CanReturnAsBuyer = false;
             CleanFuture(store, false, true);
+            G009UISystems.OnAfterRestore(store);
         }
 
         // The game stores the factory ID and countdown in parallel lists. Multiple customers may
@@ -96,6 +97,8 @@ namespace GunsmithExpansion
                     keep = Array.IndexOf(Reservations.Kinds, id.Substring(Reservations.RepairReturnPrefix.Length)) >= 0
                         && (!due || (Certificates.DisplayedCertificateId() != null && Repair.RepairableNow().Count > 0));
                 }
+                else if (G009UISystems.IsQuestVisit(id))
+                    keep = (!due || G009UISystems.HasPendingQuestVisit(id)) && singleVisits.Add(id);
                 else if (id == LincolnVisits.IntroId)
                     keep = !Lincoln.Introduced() && singleVisits.Add(id);
                 else if (id == Phone.CourierId || id == LincolnPhone.CourierId)
@@ -224,6 +227,13 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(string identifier, ref string __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
+            string questName = G009UISystems.QuestVisitName(identifier);
+            if (!string.IsNullOrEmpty(questName))
+            {
+                __result = questName;
+                return false;
+            }
             if (identifier == Appointments.LegacyId)
                 __result = "";
             else if (identifier == LincolnVisits.IntroId)

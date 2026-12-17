@@ -267,7 +267,7 @@ namespace GunsmithExpansion
         private static bool Place(string kind, List<string> contents, int price)
         {
             PlayerStore store = PlayerStore.Instance;
-            if (store == null || OrderedThisWeek() >= WeeklyLimit || store.GetCash() < price || contents == null || contents.Count == 0)
+            if (GunsmithMod.VanillaReplaceOnlyMode || store == null || OrderedThisWeek() >= WeeklyLimit || store.GetCash() < price || contents == null || contents.Count == 0)
                 return false;
             store.ModCash(-price, true);
             List<Order> orders = Orders();
@@ -283,6 +283,7 @@ namespace GunsmithExpansion
         // Each night (LincolnNightPatch), with the courier of the old orders (Phone.OnNight, Phone.CourierId).
         internal static void OnNight()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             List<Order> orders = Orders();
             if (orders.Count == 0)
                 return;
@@ -388,6 +389,7 @@ namespace GunsmithExpansion
         // The call on 4867 (7-1).
         internal static Dialogue Call(StorePhoneClient client)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return null;
             Phone.EnsureChoiceBubbles();
             PhoneMenus.Clear();
             var root = new Dialogue();
@@ -464,6 +466,7 @@ namespace GunsmithExpansion
                 string cls = c;
                 entries.Add(new PhoneMenus.Entry
                 {
+                    Enabled = () => !GunsmithMod.VanillaReplaceOnlyMode && OrderedThisWeek() < WeeklyLimit,
                     MakeLabel = () => LincolnTexts.RetiredGunsChoice.Format(Text.ClassName(cls), GunPrice(permit, cls)),
                     Pick = line =>
                     {

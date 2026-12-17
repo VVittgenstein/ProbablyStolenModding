@@ -8,7 +8,7 @@ namespace GunsmithExpansion
     // PixelWindow's native title, padding, rectangle, visibility and header-button list are preserved.
     internal static class LincolnShelfHeader
     {
-        private const int Height = 20;
+        private const int Height = 46;
         private const int ButtonSize = 16;
         private const int Margin = 2;
         private const int Gap = 4;
@@ -17,6 +17,7 @@ namespace GunsmithExpansion
         private static TreeNodeRender titleNode;
         private static MachineryButton previous;
         private static MachineryButton next;
+        private static readonly MachineryButton[] tabs = new MachineryButton[6];
         private static int laidOutWidth = -1;
 
         internal static void Capture(PixelWindow target)
@@ -80,6 +81,16 @@ namespace GunsmithExpansion
                 SetTopLeft(next.handler.rectTransform);
                 next.SetDescription(Text.Pick("下一页 >", "Next Page >"));
 
+                for (int i = 0; i < tabs.Length; ++i)
+                {
+                    int index = i;
+                    var tab = new MachineryButton(G009Texts.UI("category_" + index),
+                        () => LincolnShop.Filter(index), 72, 13);
+                    tabs[i] = tab;
+                    tab.handler.SetParent(header);
+                    SetTopLeft(tab.handler.rectTransform);
+                    tab.SetDescription(G009Texts.UI("category_" + i));
+                }
                 previous.SetDisabled(true);
                 next.SetDisabled(true);
                 header.rectTransform.SetAsLastSibling();
@@ -101,11 +112,20 @@ namespace GunsmithExpansion
             rect.localRotation = Quaternion.identity;
         }
 
-        internal static void Refresh(string title, bool canUp, bool canDown)
+        internal static void Refresh(string title, bool canUp, bool canDown, int selected)
         {
             if (header == null || titleNode == null)
                 return;
-            titleNode.text.text = title ?? string.Empty;
+            titleNode.text.text = title + "  " + LincolnTexts.Status() + "\n" + LincolnTexts.Restock() + " · " + LincolnTexts.Quota();
+            for (int i = 0; i < tabs.Length; ++i)
+            {
+                var tab = tabs[i];
+                if (tab == null) continue;
+                string label = G009Texts.UI("category_" + i);
+                tab.SetText(label);
+                tab.SetDescription(label);
+                tab.SetDisabled(i == selected);
+            }
             if (previous != null)
             {
                 previous.SetDisabled(!canUp);
@@ -132,7 +152,14 @@ namespace GunsmithExpansion
             header.rectTransform.sizeDelta = new Vector2(width, Height);
             int left = Margin + ButtonSize + Gap;
             int textWidth = Math.Max(1, width - left * 2);
-            MachineryStyle.Place(titleNode, left, 0, textWidth, Height);
+            MachineryStyle.Place(titleNode, left, 0, textWidth, 19);
+            int cell = (width - Margin * 2) / 3;
+            for (int i = 0; i < tabs.Length; ++i)
+            {
+                if (tabs[i] == null) continue;
+                tabs[i].SetSize(cell - 1, 12);
+                MachineryStyle.Place(tabs[i].handler, Margin + (i % 3) * cell, 19 + (i / 3) * 13, cell - 1, 12);
+            }
             MachineryStyle.Place(previous.handler, Margin, Margin, ButtonSize, ButtonSize);
             MachineryStyle.Place(next.handler, Math.Max(Margin, width - Margin - ButtonSize),
                 Margin, ButtonSize, ButtonSize);
@@ -156,6 +183,11 @@ namespace GunsmithExpansion
             TreeNodeRender oldHeader = header;
             MachineryButton oldPrevious = previous;
             MachineryButton oldNext = next;
+            for (int i = 0; i < tabs.Length; ++i)
+            {
+                RemoveButton(tabs[i]);
+                tabs[i] = null;
+            }
             header = null;
             titleNode = null;
             previous = null;

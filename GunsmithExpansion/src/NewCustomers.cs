@@ -71,7 +71,7 @@ namespace GunsmithExpansion
                 {
                     new Want { Tier = "三档", Classes = new[] { "精确步枪" }, Stats = new[] { "GUN_CURRENT_ACCURACY_TAG", "GUN_CURRENT_FIREPOWER_TAG" },
                         Zh = "我接了个远距离的活，要一把精确步枪。打得准，威力够。", En = "I took a long-range job. I need a precision rifle: accurate and powerful." },
-                    new Want { Tier = "三档", Classes = new[] { "中间威力步枪", "全威力步枪" }, Stats = new[] { "GUN_CURRENT_RELIABILITY_TAG", "GUN_CURRENT_RECOIL_TAG" },
+                    new Want { Tier = "三档", Classes = new[] { "中间威力步枪", "全威力步枪", "突击步枪" }, Stats = new[] { "GUN_CURRENT_RELIABILITY_TAG", "GUN_CURRENT_RECOIL_TAG" },
                         Zh = "我们佣兵队要换步枪。要耐用，后坐力好控制。", En = "My mercenary crew is changing rifles. They have to be tough, with recoil we can control." },
                 },
             },
@@ -81,7 +81,7 @@ namespace GunsmithExpansion
                 Allowed = () => ThirdPermitShown() && StoreReputation.GetSecReputation() >= SecurityReputationNeeded, GameSprite = SpriteDict.GetRandomSecSpriteName,
                 Wants = new[]
                 {
-                    new Want { Tier = "三档", Classes = new[] { "中间威力步枪", "全威力步枪", "精确步枪" }, Stats = new[] { "GUN_CURRENT_RELIABILITY_TAG" }, Legal = true,
+                    new Want { Tier = "三档", Classes = new[] { "中间威力步枪", "全威力步枪", "突击步枪", "精确步枪" }, Stats = new[] { "GUN_CURRENT_RELIABILITY_TAG" }, Legal = true,
                         Zh = "我们特警队要添一把步枪。要靠得住，手续要干净。", En = "Our tactical unit needs another rifle. It has to be reliable, with clean papers." },
                 },
             },
@@ -210,6 +210,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GunOrderRequirement __instance, ref int __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (Requirements.IsMarketPremiumWithFloor(__instance))
                 __result = Math.Max(__result, NewCustomers.Pay(GunOrderData.ResolveOrderGun(), __instance.value));
             else if (Requirements.IsMarketPremium(__instance))

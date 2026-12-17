@@ -10,6 +10,7 @@ namespace GunsmithExpansion
     // (manifest.xml <Capabilities/> remains empty).
     internal sealed class ShapeDef
     {
+        internal readonly int CanvasCols;
         internal readonly int Cols;
         internal readonly int Rows;
         internal readonly int TrimTop;
@@ -19,6 +20,22 @@ namespace GunsmithExpansion
 
         internal ShapeDef(int cols, int rows, string mask, int trimTop = 0, int trimBottom = 0)
         {
+            // Some D canvases include transparent padding on the right. Retain
+            // the source width for atlas validation and only charge occupied columns.
+            CanvasCols = cols;
+            if (cols > 1 && rows > 0 && mask != null && mask.Length == cols * rows)
+            {
+                int used = 0;
+                for (int i = 0; i < mask.Length; ++i)
+                    if (mask[i] == '1') used = Math.Max(used, i % cols + 1);
+                if (used > 0 && used < cols)
+                {
+                    var cropped = new System.Text.StringBuilder(used * rows);
+                    for (int row = 0; row < rows; ++row) cropped.Append(mask, row * cols, used);
+                    mask = cropped.ToString();
+                    cols = used;
+                }
+            }
             Cols = cols;
             Rows = rows;
             TrimTop = trimTop;
@@ -36,12 +53,12 @@ namespace GunsmithExpansion
     //
     // Why a Harmony Prefix on GameItem.SetSpriteAndShapeFromMod (filtered to GunsmithExpansion and GunsmithExpansion2077):
     //   1. Covers every item factory and sprite-toggle site in this mod (guns incl. 2077 Add-On, gun frames, gun mods,
-    //      blank chips, ammo, propellant, reloader off/on, gun cabinets all 60 states, ammo box closed/open, certificates,
+    //      blank chips, ammo, delivery cases, gun cabinets, ammo box closed/open, certificates,
     //      chip box, delivery boxes, gunsmith sign, business card, manuals/catalogs, X-ray scanner, PaperBookRegistry,
     //      and LincolnGoods.Probe) without duplicating calls across 14 source files.
     //   2. Avoids running vanilla's (8, 7) Texture2D.GetPixel loop and avoids vanilla ComputeModifiedShapeState's anchor
     //      drift when a rotated (orientation != 0) or flipped item changes width/height.
-    //   3. Fast-paths same-shape sprite toggles (Cabinets.UpdatePicture, LincolnItems ammo box open/close, Reloader on/off)
+    //   3. Fast-paths same-shape sprite toggles (Cabinets.UpdatePicture, LincolnItems ammo box open/close)
     //      by updating only sprite metadata + Validate(), leaving modifiedShape's (minX, minY, flipped, orientation) intact.
     internal static partial class ItemShapes
     {
@@ -53,17 +70,26 @@ namespace GunsmithExpansion
         }
 
         // Resolves either a concrete sprite key (e.g. "gse_w009", "gse_cabinet_small_3_2", "ammo_556")
-        // or a registered item ID (e.g. "gse_frame_w009", "gse_ammo_box", "gse_reloader", "gse_cabinet_small",
+        // or a registered item ID (e.g. "gse_frame_w009", "gse_ammo_box", "gse_case_delivery", "gse_cabinet_small",
         // "gse_cabinet_large", "gse_ammo_556", "gse_blank_chip", "xray_scanner") to its Table sprite key.
         internal static string ResolveSpriteKey(string idOrSprite)
         {
             if (string.IsNullOrEmpty(idOrSprite))
                 return null;
+            if (idOrSprite == LincolnItems.DeliveryCaseId && Table.ContainsKey(LincolnItems.DeliveryCaseSprite))
+                return LincolnItems.DeliveryCaseSprite;
+            if (idOrSprite == "gse_s06_a017" || idOrSprite == "gse_s07_a017")
+                return idOrSprite.Substring(0, 7);
             if (Table.ContainsKey(idOrSprite))
                 return idOrSprite;
             if (idOrSprite.StartsWith("gse_frame_", StringComparison.Ordinal))
             {
-                string gunKey = "gse_" + idOrSprite.Substring("gse_frame_".Length);
+                string gunKey = idOrSprite.StartsWith("gse_frame_v_", StringComparison.Ordinal)
+                    ? idOrSprite.Substring("gse_frame_v_".Length)
+                    : "gse_" + idOrSprite.Substring("gse_frame_".Length);
+                if (G009Data.TryGetHost(gunKey, out var host) && !string.IsNullOrEmpty(host.FrameSpriteKey)
+                    && Table.ContainsKey(Production.FrameSprite(host)))
+                    return Production.FrameSprite(host);
                 if (Table.ContainsKey(gunKey))
                     return gunKey;
             }
@@ -75,8 +101,6 @@ namespace GunsmithExpansion
                 if (Table.ContainsKey(ammoKey))
                     return ammoKey;
             }
-            if (idOrSprite == "gse_reloader")
-                return Table.ContainsKey("gse_reloader_off") ? "gse_reloader_off" : null;
             if (idOrSprite == "gse_cabinet_small")
                 return Table.ContainsKey("gse_cabinet_small_2_0") ? "gse_cabinet_small_2_0" : null;
             if (idOrSprite == "gse_cabinet_large")
@@ -223,7 +247,7 @@ namespace GunsmithExpansion
             item.useSpriteFromMod = true;
 
             // Fast path: when base shape already matches the explicit mask (e.g. gun cabinet state updates,
-            // ammo box open/close, reloader off/on), never mutate shape/modifiedShape so rotated/flipped
+            // ammo box open/close), never mutate shape/modifiedShape so rotated/flipped
             // items keep their exact transform without re-validating container placement.
             if (MatchesShape(item.shape, def) && item.modifiedShape != null)
             {
@@ -275,11 +299,18 @@ namespace GunsmithExpansion
                     GameItem item = items[i];
                     if (item == null || IsDestroyed(item))
                         continue;
+                    // Decode restores the atlas and sprite saved by the previous version.
+                    if (GameGunLevels.Visual(item.identifier, out var host, out bool frame))
+                    {
+                        item.SetSprite(GunsmithMod.ModId, frame ? host.FrameSpriteKey : host.BareSpriteKey);
+                        item.useSpriteFromMod = true;
+                    }
+                    else if (GunsmithMod.VanillaReplaceOnlyMode) continue;
                     if (!item.useSpriteFromMod || !IsManagedMod(item.spriteAtlasPath))
                         continue;
 
                     ShapeDef def;
-                    if (!TryGetExact(item.spritePath, out def))
+                    if (!TryGet(item.spritePath, out def))
                         continue;
 
                     Sprite sprite;
@@ -814,13 +845,19 @@ namespace GunsmithExpansion
             return false;
         }
 
-        private static List<GameItem> CollectAllStoreItems(EmporiumEntry entry)
+        internal static List<GameItem> CollectAllStoreItems(EmporiumEntry entry)
         {
             var seen = new HashSet<GameItem>();
             var list = new List<GameItem>();
 
             AddItems(seen, list, entry.GetAllOwnedItems(false, true));
             AddItems(seen, list, entry.GetAllItems());
+            AddInventoryTree(seen, list, entry.invElement);
+            AddInventoryTree(seen, list, entry.backInvinvElement);
+            AddInventoryTree(seen, list, entry.frontInvinvElement);
+            AddInventoryTree(seen, list, entry.showcaseElement);
+            AddInventoryTree(seen, list, entry.hiddenElement);
+            AddInventoryTree(seen, list, entry.afterhourInventory);
             AddInventoryTree(seen, list, entry.backInvinvElementCounter);
             AddInventoryTree(seen, list, entry.hirelingInv);
             AddInventoryTree(seen, list, entry.soldElement);
@@ -849,7 +886,7 @@ namespace GunsmithExpansion
             AddItems(seen, list, GraphUtils.FindAllChildrenType<GameItem>(root, null, null));
         }
 
-        private static int NestingDepth(GameItem item)
+        internal static int NestingDepth(GameItem item)
         {
             int depth = 0;
             GameItem cur = item;
@@ -900,7 +937,7 @@ namespace GunsmithExpansion
                 || ReferenceEquals(root, entry.dossier);
         }
 
-        private static bool TryGetModSprite(string modId, string spriteKey, out Sprite sprite)
+        internal static bool TryGetModSprite(string modId, string spriteKey, out Sprite sprite)
         {
             sprite = null;
             if (string.IsNullOrEmpty(modId) || string.IsNullOrEmpty(spriteKey))
@@ -930,7 +967,7 @@ namespace GunsmithExpansion
             Rect r = sprite.rect;
             int cols = (int)r.width / gs;
             int rows = (int)r.height / gs;
-            return cols == def.Cols && rows == def.Rows + def.TrimTop + def.TrimBottom;
+            return cols == def.CanvasCols && rows == def.Rows + def.TrimTop + def.TrimBottom;
         }
 
         private static void WarnSizeMismatchOnce(string modId, string spriteKey, Sprite sprite, ShapeDef def)
@@ -942,7 +979,7 @@ namespace GunsmithExpansion
             Rect r = sprite.rect;
             GunsmithMod.Warn("ItemShapes: sprite '" + token + "' is "
                 + ((int)r.width / gs) + "x" + ((int)r.height / gs)
-                + " cells, expected sprite size " + def.Cols + "x" + (def.Rows + def.TrimTop + def.TrimBottom)
+                + " cells, expected sprite size " + def.CanvasCols + "x" + (def.Rows + def.TrimTop + def.TrimBottom)
                 + "; falling back to sprite sampling");
         }
 
@@ -1017,6 +1054,563 @@ namespace GunsmithExpansion
                 GunsmithMod.Warn("ItemShapes patch on " + (spriteKey ?? "?") + ": " + e.Message);
             }
             return true;
+        }
+    }
+
+    // Inventory grid D. Search the 16x16 pixel phases on the composite, then
+    // break ties by the usable inventory space left around the silhouette.
+    // The independent per-slot masks remain available for native drop previews.
+    internal sealed class CompositeGrid
+    {
+        internal int Width, Height, DrawX, DrawY;
+        internal byte[] Mask;
+
+        private readonly int[,] sums;
+        private readonly int[] top, end;
+        private readonly int left, right, first, dw, dh;
+        private readonly int widthPx, heightPx;
+        private const int Cell = 16;
+
+        private sealed class Choice
+        {
+            internal int[] Rows, Ink, Cost;
+            internal int W, X, Y, Ex, Ey, Trim;
+        }
+
+        private CompositeGrid(byte[] alpha, int width, int height)
+        {
+            widthPx = width;
+            heightPx = height;
+            sums = new int[height + 1, width + 1];
+            top = new int[width];
+            end = new int[width];
+            left = width;
+            for (int y = 0; y < height; ++y)
+            {
+                int count = 0;
+                for (int x = 0; x < width; ++x)
+                {
+                    if (alpha[y * width + x] != 0)
+                    {
+                        if (end[x] == 0) top[x] = y;
+                        end[x] = y + 1;
+                        left = Math.Min(left, x);
+                        right = Math.Max(right, x + 1);
+                        ++count;
+                    }
+                    sums[y + 1, x + 1] = sums[y, x + 1] + count;
+                }
+            }
+            for (int x = right - 2; x >= 0; --x)
+            {
+                top[x] = end[x] == 0 ? top[x + 1] : Math.Min(top[x], top[x + 1]);
+                end[x] = Math.Max(end[x], end[x + 1]);
+            }
+            if (left >= right) return;
+            first = top[left];
+            dw = right - left;
+            dh = end[left] - first;
+        }
+
+        private CompositeGrid(Choice selected)
+        {
+            Width = selected.W;
+            Height = selected.Rows.Length;
+            DrawX = selected.X;
+            DrawY = selected.Y - Cell * selected.Trim;
+            Mask = new byte[Width * Height];
+            for (int y = 0; y < Height; ++y)
+                for (int x = 0; x < Width; ++x)
+                    Mask[y * Width + x] = (byte)((selected.Rows[y] >> x) & 1);
+        }
+
+        internal static CompositeGrid Fit(byte[] alpha, int width, int height)
+        {
+            if (width <= 0 || height <= 0 || width > 464 || height > 256) return null;
+            var solver = new CompositeGrid(alpha, width, height);
+            if (solver.dw == 0) return null;
+            var selected = solver.Select();
+            return selected == null ? null : new CompositeGrid(selected);
+        }
+
+        private int Count(int x, int y, int r, int b)
+        {
+            x = Math.Max(0, x); y = Math.Max(0, y);
+            r = Math.Min(widthPx, r); b = Math.Min(heightPx, b);
+            if (x >= r || y >= b) return 0;
+            return sums[b, r] - sums[b, x] - sums[y, r] + sums[y, x];
+        }
+
+        private static int Bits(int value)
+        {
+            int count = 0;
+            while (value != 0) { value &= value - 1; count++; }
+            return count;
+        }
+
+        private struct Metrics
+        {
+            internal int Cells, Breaks, Perimeter, Tips, Corners, Solid;
+        }
+
+        private static bool Measure(int[] rows, int w, out Metrics m)
+        {
+            m = default;
+            int shared = 0, columns = 0, used = 0;
+            int[] seen = new int[rows.Length];
+            for (int i = 0; i < rows.Length; ++i)
+                if (rows[i] != 0) { seen[i] = rows[i] & -rows[i]; break; }
+            bool changed;
+            do
+            {
+                changed = false;
+                for (int i = 0; i < rows.Length; ++i)
+                {
+                    int reach = seen[i] | (seen[i] << 1) | (seen[i] >> 1);
+                    if (i > 0) reach |= seen[i - 1];
+                    if (i + 1 < rows.Length) reach |= seen[i + 1];
+                    reach &= rows[i];
+                    if (reach != seen[i]) { changed = true; seen[i] = reach; }
+                }
+            } while (changed);
+            for (int i = 0; i < rows.Length; ++i)
+            {
+                int row = rows[i];
+                if (seen[i] != row) return false;
+                if (row == 0) continue;
+                ++used;
+                columns |= row;
+                int up = i > 0 ? rows[i - 1] : 0;
+                int down = i + 1 < rows.Length ? rows[i + 1] : 0;
+                m.Cells += Bits(row);
+                shared += Bits((row >> 1) & row) + Bits(row & up);
+                int l = row << 1, r = row >> 1;
+                int many = (l & r) | ((l | r) & (up | down)) | (up & down);
+                m.Tips += Bits(row & (l | r | up | down) & ~many);
+                m.Corners += Bits(row & up & l & ~(up << 1)) + Bits(row & up & r & ~(up >> 1))
+                    + Bits(row & down & l & ~(down << 1)) + Bits(row & down & r & ~(down >> 1));
+                for (int j = i, common = row; j < rows.Length && (common &= rows[j]) != 0; ++j)
+                {
+                    int length = 0;
+                    for (int run = common; run != 0; run &= run << 1) ++length;
+                    m.Solid = Math.Max(m.Solid, (j - i + 1) * length);
+                }
+            }
+            m.Breaks = 2 * m.Cells - shared - used - Bits(columns);
+            m.Perimeter = 4 * m.Cells - 2 * shared;
+            return m.Cells != 0;
+        }
+
+        private static int Compare(int[] a, int[] b)
+        {
+            for (int i = 0; i < a.Length; ++i)
+                if (a[i] != b[i]) return a[i].CompareTo(b[i]);
+            return 0;
+        }
+
+        private int Tip(int x, int dy, out int gap)
+        {
+            int a = top[x] + dy, b = end[x] + dy - 1;
+            int n = (b >> 4) - (a >> 4) + 1;
+            gap = n == 1 ? Math.Abs((a & 15) + (b & 15) - 15) : 16;
+            return n;
+        }
+
+        private List<Choice> Phases(bool minimal)
+        {
+            var pool = new List<Choice>();
+            for (int sy = 0; sy < Cell; ++sy)
+                for (int sx = 0; sx < Cell; ++sx)
+                {
+                    int w = (sx + dw + 15) / Cell, h = (sy + dh + 15) / Cell;
+                    if (minimal != (w == (dw + 15) / Cell && h == (dh + 15) / Cell)) continue;
+                    int dx = sx - left, dy = sy - first;
+                    int rx = w * Cell - sx - dw, by = h * Cell - sy - dh;
+                    int ex = Math.Abs(sx - rx), ey = Math.Abs(sy - by);
+                    int[] rows = new int[h], ink = new int[w * h];
+                    for (int j = 0; j < h; ++j)
+                        for (int i = 0; i < w; ++i)
+                        {
+                            int x = i * Cell - dx, y = j * Cell - dy;
+                            int n = Count(x, y, x + Cell, y + Cell);
+                            ink[j * w + i] = n;
+                            if (n != 0) rows[j] |= 1 << i;
+                        }
+                    if (!Measure(rows, w, out var m)) continue;
+                    int vr = Tip(Math.Max(0, (w - 1) * Cell - dx), dy, out int va);
+                    int tr = Tip(Math.Max(0, right - 8), dy, out int ta);
+                    pool.Add(new Choice { W = w, X = dx, Y = dy, Rows = rows, Ink = ink, Ex = ex, Ey = ey,
+                        Cost = new[] { w * h, m.Cells, m.Breaks, m.Perimeter, vr, tr, sy == 0 || by == 0 ? 1 : 0,
+                            ta + va + ey, va, ex, sx == 0 || rx == 0 ? 1 : 0, Math.Abs(dx) + Math.Abs(dy), sx, sy } });
+                }
+            return pool;
+        }
+
+        private void Trim(Choice c)
+        {
+            int[] rows = c.Rows;
+            if (rows.Length < 2) return;
+            int[] original = (int[])rows.Clone();
+            for (int j = 0; j < rows.Length; j += rows.Length - 1)
+            {
+                int y = j * Cell - c.Y;
+                int neighbor = j == 0 ? 1 : j - 1;
+                for (int i = 0; i < c.W;)
+                {
+                    if ((original[j] & (1 << i)) == 0) { ++i; continue; }
+                    int start = i;
+                    while (i < c.W && (original[j] & (1 << i)) != 0) i++;
+                    if (i - start > 2) continue;
+                    bool removable = true;
+                    for (int k = start; k < i; ++k)
+                    {
+                        int n = c.Ink[j * c.W + k], x = k * Cell - c.X, edge = n <= 12 ? 4 : 3;
+                        if (n > 22 || (original[neighbor] & (1 << k)) == 0 ||
+                            Count(x, y + (j == 0 ? 0 : edge), x + Cell, y + Cell - (j == 0 ? edge : 0)) != 0)
+                        { removable = false; break; }
+                    }
+                    if (!removable) continue;
+                    Measure(rows, c.W, out var before);
+                    int saved = rows[j];
+                    rows[j] &= ~(((1 << (i - start)) - 1) << start);
+                    if (!Measure(rows, c.W, out var after) || after.Breaks > before.Breaks) rows[j] = saved;
+                }
+            }
+            c.Trim = rows[0] == 0 ? 1 : 0;
+            int count = rows.Length - c.Trim - (rows[rows.Length - 1] == 0 ? 1 : 0);
+            if (count == rows.Length) return;
+            c.Rows = new int[count];
+            Array.Copy(rows, c.Trim, c.Rows, 0, count);
+        }
+
+        private Choice Select()
+        {
+            var pool = Phases(true);
+            bool minimal = pool.Count != 0;
+            if (!minimal) pool = Phases(false);
+            if (pool.Count == 0) return null;
+            Choice baseline = pool[0], centered = null;
+            int bestInk = 0;
+            foreach (var c in pool)
+            {
+                if (Compare(c.Cost, baseline.Cost) < 0) baseline = c;
+                if (c.Ex > 1 || c.Ey > 1) continue;
+                int smallest = int.MaxValue;
+                foreach (int v in c.Ink) smallest = Math.Min(smallest, v);
+                if (smallest == 0) continue;
+                if (smallest > bestInk || (smallest == bestInk && (c.X < centered.X || c.X == centered.X && c.Y < centered.Y)))
+                { bestInk = smallest; centered = c; }
+            }
+            int strict = baseline.Rows.Length;
+            Trim(baseline);
+            if (!minimal) return baseline;
+            if (strict == baseline.Rows.Length && centered != null)
+            {
+                if (baseline.Ex <= 1 && baseline.Ey <= 1 && Array.TrueForAll(baseline.Rows, r => r == (1 << baseline.W) - 1))
+                    return baseline;
+                return centered;
+            }
+            Measure(baseline.Rows, baseline.W, out var reference);
+            var choices = new Dictionary<string, Choice>();
+            foreach (var c in pool)
+            {
+                int shift = Math.Max(c.Ex, c.Ey);
+                if (shift / 2 > 4) continue;
+                if (c != baseline) Trim(c);
+                if (c.Rows.Length != baseline.Rows.Length || !Measure(c.Rows, c.W, out var m) ||
+                    m.Breaks > reference.Breaks || m.Solid < reference.Solid || m.Tips > reference.Tips) continue;
+                int slivers = 0, used = 0, min = int.MaxValue;
+                for (int j = 0; j < c.Rows.Length; ++j)
+                    for (int i = 0; i < c.W; ++i)
+                        if ((c.Rows[j] & (1 << i)) != 0)
+                        {
+                            int n = c.Ink[(j + c.Trim) * c.W + i];
+                            if (n <= 2) slivers++;
+                            used += n;
+                            min = Math.Min(min, n);
+                        }
+                c.Cost = new[] { m.Breaks, -m.Solid, slivers, m.Tips, m.Corners, shift,
+                    c.Ex + c.Ey, m.Cells, sums[heightPx, widthPx] - used, -min, c.X, c.Y };
+                string key = string.Join(",", c.Rows);
+                if (!choices.TryGetValue(key, out var old) || Compare(c.Cost, old.Cost) < 0) choices[key] = c;
+            }
+            if (choices.Count == 0) return baseline;
+            var ordered = new List<Choice>(choices.Values);
+            ordered.Sort((a, b) => Compare(a.Cost, b.Cost));
+            var winner = ordered[0];
+            int[] cost = winner.Cost, origin = null, rank = null;
+            for (int i = 1; i < ordered.Count; ++i)
+            {
+                var other = ordered[i];
+                int[] c = other.Cost;
+                if (c[0] > cost[0] || c[1] > cost[1] || c[2] > cost[2] || c[3] > cost[3]) continue;
+                if (origin == null)
+                {
+                    origin = Space.Evaluate(winner);
+                    rank = Rank(cost, origin);
+                }
+                int[] v = Space.Evaluate(other);
+                if (v[1] < origin[1] || v[2] < origin[2] || (v[0] == origin[0] && v[1] == origin[1])) continue;
+                int[] score = Rank(c, v);
+                if (Compare(score, rank) < 0) { rank = score; winner = other; }
+            }
+            return winner;
+        }
+
+        private static int[] Rank(int[] c, int[] v)
+            => new[] { -v[0], -v[1], c[1], -v[3], -v[5], v[4], c[3], c[0], c[2], c[5] / 2, c[7] };
+
+        private sealed class Space
+        {
+            // T-073 inventory-footprints.json. Rotate only distinct placements.
+            private static readonly string[] footprints =
+            {
+                "1/1",
+                "111",
+                "111/100",
+                "1111",
+                "11/11",
+                "111/110",
+                "1111/1100",
+                "1111/0011",
+                "1111/0110",
+                "111/111",
+                "11111/01100",
+                "11111/11100",
+                "11111/01110",
+                "1111/1111",
+                "11111/11100/10000",
+                "1111/1111/1000",
+                "11111/01100/01100",
+                "1111/1110/1100",
+                "1111111/1100000/1000000",
+                "011111/011100/110000",
+                "11111/11100/11000",
+                "01111/11110/11000",
+                "1111111/0111000",
+                "111111/111100",
+                "11111/11111",
+                "11111/11111/10000",
+                "111111/111000/110000",
+                "1111/1111/1110",
+                "111111111/001110000",
+                "11111/11111/11000",
+                "111111/111111",
+                "000000001/111111111/001110000",
+                "1111111111/1110000000",
+                "111111/111111/100000",
+                "1111111111/1001100000",
+                "11111/11110/11110",
+                "111111/111111/110000",
+                "111111111/111110000",
+                "1111111/0011100/0001100/0001100",
+                "1111111/1111111",
+                "00011111111/11111100000/10000000000",
+                "0111111111/1111000000/1100000000",
+                "111111111/111100000/110000000",
+                "0000001/1111111/1111111",
+                "00011100/11111111/11110000",
+                "11111/11111/11111",
+                "11111111111/11111000000",
+                "000001000/111111111/111111000",
+                "1111111/1111110/1110000",
+                "1111111111/1111110000",
+                "1111110/1111111/0111000",
+                "01100/11110/11111/11111",
+                "11111111/11111111",
+                "111111111111/111100000000/100000000000",
+                "11111111111/11110000000/11000000000",
+                "111111111111/111110000000",
+                "1111111111/1111000000/1011000000",
+                "11111111111/11111100000",
+                "1111111/0111100/0111100/0001100",
+                "1111111/1111110/1101000/0001000",
+                "11111111/11111110/00011000",
+                "111110/111111/001110/001110",
+                "1111111111111/1111000000000/1000000000000",
+                "00011111111/11111111000/11000000000",
+                "1111111111111/1111100000000",
+                "00011100000/11111111111/11110000000",
+                "111111111111/111111000000",
+                "111111111/111111000/110010000",
+                "1111111/1111110/1111000/0001000",
+                "111111111/111111111",
+                "111111/111111/111111",
+                "0111111111111/1111110000000/1000000000000",
+                "111111111111/111110000000/110000000000",
+                "011111111111/111111000000/110000000000",
+                "111111111111/111111000000/001000000000",
+                "001111111111/111111000000/111000000000",
+                "11111111111111/11111000000000",
+                "1111111111111/1111110000000",
+                "0000001000/1111111111/1111110000/0011000000",
+                "111111111/111111111/000100000",
+                "111111111/111111110/001100000",
+                "11111110/11111111/11110000",
+                "1111111111/1111111110",
+                "11111111111111/11111000000000/10000000000000",
+                "11111111111/11111111000/00010000000",
+                "000011111111/111111100000/111110000000",
+                "1111111111/0111111110/0011000000",
+                "1111111111111/1111111000000",
+                "111111111/111111110/001110000",
+                "111111111/111111111/000011000",
+                "1111111111/1111111111",
+                "11111111111111/11111100000000/10000000000000",
+                "0001111111111/1111111110000/1100000000000",
+                "00111111111111/11111100000000/11100000000000",
+                "0000111111111/1111111110000/1110000000000",
+                "001111111111/111111100000/111100000000",
+                "11111111111/11111111100/00010000000",
+                "0011111100/1111111111/1111100000",
+                "1111111/1111111/1111000/1101000",
+                "111111111/100111110/100011010/000011000",
+                "111111111/111111110/000101100/000000100",
+                "01111111111111/11111100000000/11100000000000",
+                "1111111111/1111111111/0011000000",
+                "1111111111/1111111111/0001100000",
+                "000111111111/111111110000/111100010000",
+                "11111111111/11111111111",
+                "111111111111/111111111100/000100000000",
+                "011111111111/111111110000/110011000000",
+                "000111111111/111111111100/110011000000",
+                "11111111/11111111/10011110/00000110",
+                "0000111111111/1111111111100/1111000000000",
+                "111111111111/111111111100/000110000000",
+                "01111111111/01111111111/11110000000",
+                "000111111111/111111111100/111101000000",
+                "000111111100/111111111111/110111000000",
+                "000001110/111111111/111111110/000111100",
+                "1111111110/1111111111/1011001100",
+                "1111111111111/1111110000110/0001000000110",
+                "00011111111/11111111111/10011100000/00010100000",
+                "1111111111111111/1101111110000000/0100000010000000",
+                "1111111111/1111111111/0001110000/0001110000",
+                "0001111100001/1111111111111/1111100000100/0000000000100",
+                "00001111111111/11111111111110/11110000000000",
+                "011111111111/111111111111/110110000000",
+                "0001111110/1111111111/1111111111/0000010000",
+                "00000011000/11111111111/11111111111/11011000000",
+                "1111111111/1111111111/1111111100",
+                "1111111111/1111111110/1111110110/0011000000",
+                "1111111111111/1111111111111/1001110000000",
+                "1111111111111111/1111111111000000/0111011000000000",
+                "001111111110/111111111111/110111111111",
+                "11111111111111111/11111111111111111",
+                "11111111111111111/11111111111100000/01011000000100000/00000000001100000",
+                "11111111111111111/11111111011000000/10010110011000000/10000000011000000",
+                "11111111100010/11111111111111/11111111111111/00011000000000",
+            };
+
+            private struct Tile
+            {
+                internal ulong Mask;
+                internal int Size;
+            }
+
+            private readonly List<Tile> tiles = new List<Tile>();
+            private readonly Dictionary<ulong, (int, int)> memo = new Dictionary<ulong, (int, int)>();
+            private int kinds;
+
+            private static string[] Rotate(string[] shape)
+            {
+                var next = new string[shape[0].Length];
+                for (int i = 0; i < next.Length; ++i)
+                    for (int y = shape.Length - 1; y >= 0; --y) next[i] += shape[y][i];
+                return next;
+            }
+
+            private static readonly List<List<string[]>> rotations = Rotations();
+
+            private static List<List<string[]>> Rotations()
+            {
+                var sets = new List<List<string[]>>();
+                foreach (string source in footprints)
+                {
+                    var variants = new List<string[]>();
+                    string[] shape = source.Split('/');
+                    do
+                    {
+                        variants.Add(shape);
+                        shape = Rotate(shape);
+                    } while (variants.Count < 4 && string.Join("/", shape) != source);
+                    sets.Add(variants);
+                }
+                return sets;
+            }
+
+            private void AddShapes(int[,] holes, int w, int h)
+            {
+                foreach (var variants in rotations)
+                {
+                    int start = tiles.Count;
+                    foreach (string[] shape in variants)
+                    {
+                        int sw = shape[0].Length, sh = shape.Length;
+                        for (int y = 0; y + sh <= h; ++y)
+                            for (int x = 0; x + sw <= w; ++x)
+                            {
+                                ulong bits = 0;
+                                int size = 0;
+                                bool fit = true;
+                                for (int j = 0; fit && j < sh; ++j)
+                                    for (int i = 0; i < sw; ++i)
+                                        if (shape[j][i] == '1')
+                                        {
+                                            int index = holes[y + j, x + i];
+                                            if (index < 0) { fit = false; break; }
+                                            bits |= 1UL << index;
+                                            ++size;
+                                        }
+                                if (fit) tiles.Add(new Tile { Mask = bits, Size = size });
+                            }
+                    }
+                    if (start != tiles.Count) ++kinds;
+                }
+            }
+
+            private (int, int) Pack(ulong board)
+            {
+                if (board == 0) return (0, 0);
+                if (memo.TryGetValue(board, out var saved)) return saved;
+                ulong rest = board & (board - 1);
+                var best = Pack(rest);
+                foreach (var tile in tiles)
+                {
+                    if ((tile.Mask & (board ^ rest)) == 0 || (tile.Mask & board) != tile.Mask) continue;
+                    var v = Pack(board ^ tile.Mask);
+                    int filled = tile.Size + v.Item1, pieces = 1 + v.Item2;
+                    if (filled > best.Item1 || filled == best.Item1 && pieces < best.Item2) best = (filled, pieces);
+                }
+                memo[board] = best;
+                return best;
+            }
+
+            internal static int[] Evaluate(Choice c)
+            {
+                int h = c.Rows.Length, count = 0;
+                var holes = new int[h, c.W];
+                for (int x = 0; x < c.W; ++x)
+                    for (int y = 0; y < h; ++y)
+                        holes[y, x] = (c.Rows[y] & (1 << x)) == 0 ? count++ : -1;
+                if (count <= 1 || count > 63) return new int[6];
+                var s = new Space();
+                s.AddShapes(holes, c.W, h);
+                int largest = 0, filled = 0, pieces = 0, two = 0;
+                ulong board = (1UL << count) - 1;
+                foreach (var tile in s.tiles) largest = Math.Max(largest, tile.Size);
+                foreach (var tile in s.tiles)
+                {
+                    if (tile.Size != largest) continue;
+                    var v = s.Pack(board ^ tile.Mask);
+                    if (largest + v.Item1 > filled || (largest + v.Item1 == filled && 1 + v.Item2 < pieces))
+                    { filled = largest + v.Item1; pieces = 1 + v.Item2; }
+                    two = Math.Max(two, largest);
+                    foreach (var other in s.tiles)
+                        if ((tile.Mask & other.Mask) == 0) two = Math.Max(two, largest + other.Size);
+                }
+                return new[] { largest, filled, s.Pack(board).Item1, two, pieces, s.kinds };
+            }
         }
     }
 }

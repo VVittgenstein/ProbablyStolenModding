@@ -51,6 +51,7 @@ namespace GunsmithExpansion
 
         internal static void Apply()
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (tried)
                 return;
             tried = true;

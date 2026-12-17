@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 
 namespace GunsmithExpansion
@@ -22,6 +23,51 @@ namespace GunsmithExpansion
         internal const int ScavengerPercent = 15;
         internal const int RepairBonusPercent = 50;
         private static readonly Random rng = new Random();
+        internal static Action<GameItem, StoreClient> OnContrabandOrSerialRefused = null;
+        private static readonly ConditionalWeakTable<StoreClient, GameItem> inspected =
+            new ConditionalWeakTable<StoreClient, GameItem>();
+
+        internal static GameItem InspectedGun(StoreClient client)
+        {
+            return client != null && inspected.TryGetValue(client, out var gun) ? gun : null;
+        }
+
+        internal static void RestoreInspected(StoreClient client, GameItem gun)
+        {
+            inspected.Remove(client);
+            inspected.Add(client, gun);
+        }
+
+        private static bool IsSeller(StoreClient client)
+        {
+            return client != null && (client.clientIntent == StoreClient.ClientIntent.SELL ||
+                client.clientIntent == StoreClient.ClientIntent.SELLNBUY);
+        }
+
+        internal static StoreClient InspectedSeller(PlayerStore store)
+        {
+            StoreClient client = store?.currentClientInstance?.GetClientBlueprint();
+            if (!IsSeller(client) || !inspected.TryGetValue(client, out GameItem gun) ||
+                GeneralHelper.IsItemOwned(gun) || !IsFound(gun))
+                return null;
+            return EmporiumEntry.Instance.GetAllNonOwnedItem().Contains(gun) ||
+                StockPageHelper.GetHeldItems(client).Contains(gun) ? client : null;
+        }
+
+        internal static void Refused(StoreClient client)
+        {
+            if (client == null || !inspected.TryGetValue(client, out GameItem gun))
+                return;
+            inspected.Remove(client);
+            try
+            {
+                OnContrabandOrSerialRefused?.Invoke(gun, client);
+            }
+            catch (Exception e)
+            {
+                GunsmithMod.Warn("seller refusal callback: " + e.Message);
+            }
+        }
 
         internal static void MaybeFile(GameItem gun, int percent)
         {
@@ -50,6 +96,12 @@ namespace GunsmithExpansion
             gun.EnableTag(FoundTag, false);
             if (!StolenHelper.IsStolenItem(gun))
                 StolenHelper.InitStolenItem(gun, 0);
+            StoreClient seller = PlayerStore.Instance?.currentClientInstance?.GetClientBlueprint();
+            if (IsSeller(seller) && !GeneralHelper.IsItemOwned(gun) && !gun.IsTag(Repair.ServiceTag)
+                && !gun.IsTag(LincolnItems.QuestLoanTag))
+            {
+                RestoreInspected(seller, gun);
+            }
             if (StoreUIManager.Instance != null)
                 StoreUIManager.Instance.Notify(Text.Pick("序列号被磨掉了：这是一把赃枪。", "The serial number is filed off: this gun is stolen."), "default");
             GunsmithMod.Log(gun.identifier + ": filed serial number found, marked stolen");
@@ -67,6 +119,45 @@ namespace GunsmithExpansion
         }
     }
 
+    // Capture the seller before the table is cleared. An intercepted dismissal
+    // (the same customer stays) and an intercepted report do not settle Q02.
+    [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.TryPlayerDismissCurrentClient))]
+    internal static class SerialRefusalPatch
+    {
+        private static void Prefix(PlayerStore __instance, out StoreClient __state)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) { __state = default; return; }
+            __state = Stolen.InspectedSeller(__instance);
+        }
+
+        private static void Postfix(PlayerStore __instance, StoreClient __state, bool __runOriginal)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
+            if (__runOriginal && __state != null && __instance.currentClientInstance?.GetClientBlueprint() != __state)
+                Stolen.Refused(__state);
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.OnCustomerReported))]
+    internal static class SerialReportPatch
+    {
+        private static void Prefix(PlayerStore __instance, out StoreClient __state)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) { __state = default; return; }
+            __state = Stolen.InspectedSeller(__instance);
+            if (__state != null && __state.reported)
+                __state = null;
+        }
+
+        private static void Postfix(StoreClient __state, bool __runOriginal)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
+            if (__runOriginal && __state != null && __state.reported)
+                Stolen.Refused(__state);
+        }
+    }
+
+
     // An inspection finds a filed serial number too; the gun then gets the game's stolen mark and is handled like the
     // other stolen goods it finds.
     [HarmonyPatch(typeof(ContrabandHelper), nameof(ContrabandHelper.InspectItem))]
@@ -74,6 +165,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem gameItem, ref bool __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             if (__result || !Stolen.IsFiled(gameItem) || gameItem.IsTag("ITEM_BEHIND_LOCK_TAG") || gameItem.IsTag("ITEM_HIDDEN_TAG") || gameItem.IsTag("LOCKED_TAG"))
                 return;
             if (!StolenHelper.IsStolenItem(gameItem))

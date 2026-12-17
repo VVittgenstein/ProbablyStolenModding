@@ -100,6 +100,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             DamagedGuns.TryAddToSeller(__result, DamagedGuns.ThiefChancePercent, true, true);
         }
     }
@@ -109,6 +110,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             DamagedGuns.TryAddToSeller(__result, DamagedGuns.ThiefChancePercent, true, true);
         }
     }
@@ -118,6 +120,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(StoreClient __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             DamagedGuns.TryAddToSeller(__result, DamagedGuns.ScavengerChancePercent, false, false);
         }
     }
@@ -130,6 +133,7 @@ namespace GunsmithExpansion
 
         private static void Postfix(ref List<GameItem> __result)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             double roll = rng.NextDouble() * 100.0;
             if (__result == null || roll >= DamagedGuns.DumpFirstTierPercent + DamagedGuns.DumpOtherTiersPercent)
                 return;

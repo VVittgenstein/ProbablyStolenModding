@@ -33,7 +33,8 @@ namespace GunsmithExpansion
             internal bool Turned;
             internal GameItem Item;
             internal int Base;
-            internal bool Sold;
+            internal bool Sold, Preview;
+            internal int Serial;
         }
 
         private sealed class OwnedSlot
@@ -72,7 +73,7 @@ namespace GunsmithExpansion
 
         internal static void Register()
         {
-            if (location != null)
+            if (GunsmithMod.VanillaReplaceOnlyMode || location != null)
                 return;
             location = ModHelper.AddAfterhourLocation(GunsmithMod.ModId, LocationId, () => Lincoln.ShopName(), Arrive, Leave, null,
                 Key(MapCard), Key(SceneYuri), null, () => Lincoln.Introduced(), () => Lincoln.Introduced());
@@ -172,6 +173,8 @@ namespace GunsmithExpansion
             try
             {
                 here = false;
+                LincolnWildUI.Close();
+                assortment.Clear();
                 pending.Clear();
                 HideLine();
                 MapUIManager map = MapUIManager.Instance;
@@ -290,7 +293,7 @@ namespace GunsmithExpansion
             // ClientIntent.SELL (2): the dealer sells to the player and never buys any player-owned item.
             // Keep isRegularSellDisable false (default) so PlayerStore.CanBuyItemFromTable and NegociationUIManager allow buying.
             c.clientIntent = StoreClient.ClientIntent.SELL;
-            c.mainDialogue.SetText(c.displayName, Pick(Greetings()).Get());
+            c.mainDialogue.SetText(c.displayName, Chat("enter"));
             c.onItemAddedToClient = OnClientCounter;
             c.onItemAddedToWeighted = OnWeighted;
             c.onItemRemovedToWeighted = OnUnweighted;
@@ -298,80 +301,125 @@ namespace GunsmithExpansion
             return c;
         }
 
-        // Every piece of the day, rare guns first, then the regular goods in their order (LincolnGoods.All), the taller of a kind first so
-        // that the rows waste less; then the rows.
+
+        private static int category;
+        private static bool stockChanged;
+        private static readonly List<LincolnGoods.Good> assortment = new List<LincolnGoods.Good>();
+
+        internal static bool TryQuote(GameItem item, out int price)
+        {
+            price = 0;
+            if (!here || item == null || !shown.TryGetValue(item, out var slot) || slot.Sold ||
+                GeneralHelper.IsItemOwned(item)) return false;
+            price = LincolnGoods.Price(slot.Good, slot.Condition) * Math.Max(1,
+                (item.unitCount + Math.Max(1, slot.Base) - 1) / Math.Max(1, slot.Base));
+            return true;
+        }
+
         private static void Lay()
         {
             shown.Clear();
             slots.Clear();
-            rowTop.Clear();
-            rowHeight.Clear();
-            int permit = GunSupply.PermitTop();
-            var pieces = new List<Slot>();
-            foreach (LincolnGoods.Good g in LincolnGoods.RollRare(level, permit))
-                AddPieces(pieces, g, 1);
-            var regular = LincolnGoods.Unlocked(level, permit);
-            var order = new Dictionary<LincolnGoods.Good, int>();
-            for (int i = 0; i < regular.Count; i++)
-                order[regular[i]] = i;
-            regular.Sort((a, b) =>
+            category = 0;
+            stockChanged = false;
+            assortment.Clear();
+            assortment.AddRange(LincolnGoods.RollRare(level, GunSupply.PermitTop()));
+            foreach (var good in LincolnGoods.All())
+                if (!good.ShelfDef.NightDisplayOnly && LincolnGoods.Exists(good)) assortment.Add(good);
+            Reconcile();
+            Arrange();
+        }
+
+        private static void Reconcile()
+        {
+            level = Lincoln.Level();
+            foreach (var good in assortment)
             {
-                if (a.Kind != b.Kind || a.Tier != b.Tier)
-                    return order[a].CompareTo(order[b]);
-                int[] ca = LincolnGoods.Cells(a), cb = LincolnGoods.Cells(b);
-                bool ta = ca != null && ca[0] > Columns, tb = cb != null && cb[0] > Columns;
-                if (ta != tb)
-                    return ta.CompareTo(tb);
-                int ha = ca != null ? (ta ? ca[0] : ca[1]) : 0, hb = cb != null ? (tb ? cb[0] : cb[1]) : 0;
-                return ha != hb ? hb.CompareTo(ha) : order[a].CompareTo(order[b]);
-            });
-            foreach (LincolnGoods.Good g in regular)
-            {
-                int left = LincolnGoods.Left(g);
-                AddPieces(pieces, g, left == int.MaxValue ? 1 : left);
-            }
-            int x = 0, top = 0, row = -1;
-            bool rowTurned = false;
-            foreach (Slot s in pieces)
-            {
-                int[] cells = LincolnGoods.Cells(s.Good);
-                if (cells == null)
-                    continue;
-                int w = cells[0], h = cells[1];
-                if (w > Columns)
+                bool preview = !LincolnGoods.Unlocked(good) || LincolnGoods.Left(good) == 0;
+                int quantity = preview ? 1 : LincolnGoods.Left(good);
+                int have = 0;
+                foreach (var slot in slots)
                 {
-                    s.Turned = true;
-                    w = cells[1];
-                    h = cells[0];
+                    if (slot.Good != good || slot.Sold) continue;
+                    if (slot.Preview == preview) { have++; continue; }
+                    if (slot.Item != null && !GeneralHelper.IsItemOwned(slot.Item))
+                    {
+                        shown.Remove(slot.Item);
+                        slot.Item.Destroy();
+                        slot.Item = null;
+                    }
+                    slot.Sold = true;
                 }
-                if (w > Columns || h > Rows)
-                    continue;
-                if (row < 0 || x + w > Columns || s.Turned != rowTurned)
-                {
-                    if (row >= 0)
-                        top += rowHeight[row];
-                    row++;
-                    rowTop.Add(top);
-                    rowHeight.Add(0);
-                    x = 0;
-                    rowTurned = s.Turned;
-                }
-                s.X = x;
-                s.Row = row;
-                s.W = w;
-                s.H = h;
-                x += w;
-                rowHeight[row] = Math.Max(rowHeight[row], h);
-                slots.Add(s);
+                for (; have < quantity; have++)
+                    slots.Add(new Slot { Good = good, Preview = preview, Serial = slots.Count, Condition = LincolnGoods.IsGun(good)
+                        ? LincolnGoods.RollCondition(good, level) : ItemFeatureList.EquipmentCondition.Good });
             }
         }
 
-        private static void AddPieces(List<Slot> pieces, LincolnGoods.Good g, int count)
+        internal static void Filter(int index)
         {
-            for (int i = 0; i < count; i++)
+            if (!here || Dragging() || LincolnWildUI.IsOpen || index < 0 ||
+                index >= G009Data.LincolnCategoryTabs.Length || index == category) return;
+            category = index;
+            Arrange();
+            ShowRows();
+        }
+
+        internal static void RefreshLanguage()
+        {
+            if (!here) return;
+            LincolnVisitUI.RefreshLanguage();
+            RefreshShelfHeader();
+        }
+
+        internal static void Invalidate()
+        {
+            if (here) stockChanged = true;
+        }
+
+        private static void Arrange()
+        {
+            firstRow = 0;
+            rowTop.Clear();
+            rowHeight.Clear();
+            var pieces = new List<Slot>();
+            var tab = G009Data.LincolnCategoryTabs[category];
+            foreach (var slot in slots)
             {
-                ItemFeatureList.EquipmentCondition condition = LincolnGoods.IsGun(g) ? LincolnGoods.RollCondition(g, level) : ItemFeatureList.EquipmentCondition.Good;
-                pieces.Add(new Slot { Good = g, Condition = condition });
+                slot.Row = -1;
+                if (slot.Sold || !tab.Aggregate && slot.Good.ShelfDef.Tab != tab.Id) continue;
+                var cells = LincolnGoods.Cells(slot.Good);
+                if (cells == null) continue;
+                slot.Turned = cells[0] > Columns;
+                slot.W = cells[slot.Turned ? 1 : 0];
+                slot.H = cells[slot.Turned ? 0 : 1];
+                if (slot.W <= Columns && slot.H <= Rows) pieces.Add(slot);
+            }
+            // The wide vertical lane comes first. Locked goods occupy a single read-only display slot.
+            pieces.Sort((a, b) =>
+            {
+                int n = b.Turned.CompareTo(a.Turned);
+                if (n == 0) n = a.Preview.CompareTo(b.Preview);
+                if (n == 0 && level == 4) n = b.Good.ShelfDef.Lv4DisplayWeightMultiplier.CompareTo(a.Good.ShelfDef.Lv4DisplayWeightMultiplier);
+                if (n == 0) n = b.H.CompareTo(a.H);
+                if (n == 0) n = string.CompareOrdinal(a.Good.Key, b.Good.Key);
+                return n != 0 ? n : a.Serial.CompareTo(b.Serial);
+            });
+            int x = 0, top = 0, row = -1;
+            foreach (var piece in pieces)
+            {
+                if (row < 0 || x + piece.W > Columns)
+                {
+                    if (row >= 0) top += rowHeight[row];
+                    ++row;
+                    rowTop.Add(top);
+                    rowHeight.Add(0);
+                    x = 0;
+                }
+                piece.X = x;
+                piece.Row = row;
+                x += piece.W;
+                rowHeight[row] = Math.Max(rowHeight[row], piece.H);
             }
         }
 
@@ -556,6 +604,12 @@ namespace GunsmithExpansion
             LincolnGoods.AddPriceFeatures(item, s.Good, Lincoln.Discount());
             if (s.Base <= 0)
                 s.Base = Math.Max(1, item.unitCount);
+            if (s.Preview)
+            {
+                item.shortDescription = (LincolnGoods.UnlockBlocker(s.Good) ?? "") + "\n" + item.shortDescription;
+                GeneralHelper.SetDisplayOnly(item);
+                item.forceDisableActivate = item.forceDisableUse = true;
+            }
             shown[item] = s;
             return item;
         }
@@ -579,6 +633,15 @@ namespace GunsmithExpansion
 
         private static bool PutSlot(GameGridInventory front, Slot s, int y)
         {
+            if (s.Preview)
+            {
+                var at = new GridShapeBuilder(s.Item.modifiedShape).SetTransform(s.X, y, false, s.Turned ? 1 : 0).Build();
+                if (!front.CheckShapePlacement(s.Item, at, new List<GameItem>())) return false;
+                s.Item.modifiedShape = at;
+                if (!front.UncheckedAccept(s.Item)) return false;
+                if (s.Item is GameItemElement visual) visual.ToggleBackground(true, .65f, .55f);
+                return true;
+            }
             if (!PutItem(front, s.Item, s.X, y, false, s.Turned ? 1 : 0))
                 return false;
             LincolnGoods.AddPriceFeatures(s.Item, s.Good, Lincoln.Discount());
@@ -700,7 +763,7 @@ namespace GunsmithExpansion
         {
             if (!here)
                 return;
-            LincolnShelfHeader.Refresh(RowsText(), firstRow > 0, firstRow < MaxFirstRow());
+            LincolnShelfHeader.Refresh(RowsText(), firstRow > 0, firstRow < MaxFirstRow(), category);
         }
 
         // Placing an item on the front counter clears temporary client features before the client's callback runs
@@ -733,8 +796,8 @@ namespace GunsmithExpansion
             if (now - lastComment < CommentPause)
                 return;
             lastComment = now;
-            LincolnTexts.CounterLines lines = Counter();
-            Say((s.Good.Kind == LincolnGoods.Kind.RareGun ? lines.RareGun : LincolnGoods.IsRegularGun(s.Good) ? lines.Gun : lines.Part).Get());
+            Say(Chat("counter", s.Good.Kind == LincolnGoods.Kind.RareGun ? "rare" :
+                LincolnGoods.IsRegularGun(s.Good) ? "gun" : "part"));
         }
 
         private static void OnUnweighted(GameItem item)
@@ -751,7 +814,7 @@ namespace GunsmithExpansion
             if (now - lastWithdrawn < WithdrawnPause || now - lastPaid < 1f)
                 return;
             lastWithdrawn = now;
-            Say(Counter().Withdrawn.Get());
+            Say(Chat("counter", "withdrawn"));
         }
 
         // PlayerStore.OnItemBought, while the player is here.
@@ -768,29 +831,17 @@ namespace GunsmithExpansion
                     item.RemoveItemFeatureByID(id);
             }
             int units = Math.Max(1, (item.unitCount + s.Base - 1) / Math.Max(1, s.Base));
+            item.EnableTag(LincolnGoods.Purchased, false);
             LincolnGoods.Take(s.Good, units);
             Lincoln.AddSpent(cost, "Lincoln Arms: " + s.Good.Key);
-            if (LincolnGoods.PerDay(s.Good) <= 0)
-            {
-                // without a daily limit (the material packs): another one in its place
-                EmporiumEntry entry = EmporiumEntry.Instance;
-                if (entry != null && entry.frontInvinvElement != null && s.Row >= firstRow && s.Row <= lastRow)
-                {
-                    s.Item = Make(s);
-                    if (s.Item != null && !PutSlot(entry.frontInvinvElement, s, rowTop[s.Row] - shownTop))
-                        SetItemVisible(s.Item, false);
-                }
-            }
-            else
-                s.Sold = true;
+            s.Sold = true;
+            stockChanged = true;
             float now = Time.time;
             lastPaid = now;
-            LincolnTexts.CounterLines lines = Counter();
             pending.Clear();
-            Say(lines.Paid.Get());
-            pending.Add(new KeyValuePair<float, string>(now + ByeDelay, lines.Bye.Get()));
+            Say(Chat("counter", "paid"));
+            pending.Add(new KeyValuePair<float, string>(now + ByeDelay, Chat("counter", "bye")));
             RefreshShelfHeader();
-            GunsmithMod.Log("bought at Lincoln Arms: " + s.Good.Key + " for " + cost);
         }
 
         private static void Tick()
@@ -803,6 +854,16 @@ namespace GunsmithExpansion
                 MapUIManager map = MapUIManager.Instance;
                 LincolnShelfHeader.Tick();
                 LincolnVisitUI.Tick();
+                if (LincolnWildUI.IsOpen) return;
+                if (stockChanged && !Dragging())
+                {
+                    stockChanged = false;
+                    int oldRow = firstRow;
+                    Reconcile();
+                    Arrange();
+                    firstRow = Math.Max(0, Math.Min(oldRow, MaxFirstRow()));
+                    ShowRows();
+                }
                 if (!greeted)
                 {
                     if (map != null && map.IsInTransit)
@@ -837,7 +898,7 @@ namespace GunsmithExpansion
                 else if (hideAt > 0 && now >= hideAt)
                     HideLine();
                 if (greeted && pending.Count == 0 && now - lastLine >= IdleSeconds)
-                    Say(Pick(Idles()).Get());
+                    Say(Chat("idle"));
             }
             catch (Exception e)
             {
@@ -849,71 +910,33 @@ namespace GunsmithExpansion
             }
         }
 
+        private static string Chat(string trigger, string action = null)
+        {
+            return LincolnTexts.Chat(ava, Lincoln.Level(), trigger, action);
+        }
+
         private static void Greet()
         {
             int seen = Lincoln.Greeted(ava);
-            var lines = new List<LincolnTexts.Line>();
-            if (ava)
+            string first = ava && !Lincoln.AvaMet() ? Chat("first") : Chat("enter");
+            if (ava) Lincoln.SetAvaMet();
+            if (seen < level) Lincoln.SetGreeted(ava, level);
+            float delay = Say(first);
+            if (seen < level && !ava)
             {
-                if (seen < 0)
+                foreach (var line in LincolnTexts.YuriLevelVisit[level])
                 {
-                    bool met = Lincoln.AvaMet();
-                    lines.AddRange(level <= 1 ? (met ? LincolnTexts.AvaFirstNightMetLow : LincolnTexts.AvaFirstNightNeverMetLow)
-                        : (met ? LincolnTexts.AvaFirstNightMetHigh : LincolnTexts.AvaFirstNightNeverMetHigh));
+                    pending.Add(new KeyValuePair<float,string>(Time.time + delay, line.Get()));
+                    delay += LineSeconds();
                 }
-                else if (seen < level && level >= 1)
-                    lines.Add(LincolnTexts.AvaLevelVisit[level]);
-                Lincoln.SetAvaMet();
             }
-            else if (seen < level)
-                lines.AddRange(LincolnTexts.YuriLevelVisit[level]);
-            if (lines.Count == 0)
-                lines.Add(Pick(Greetings()));
-            if (seen < level)
-                Lincoln.SetGreeted(ava, level);
-            SayAll(lines);
-        }
-
-        private static LincolnTexts.Line[] Greetings()
-        {
-            return ava ? LincolnTexts.AvaGreeting[level] : LincolnTexts.YuriGreeting[level];
-        }
-
-        private static LincolnTexts.Line[] Idles()
-        {
-            return ava ? LincolnTexts.AvaIdle[level] : LincolnTexts.YuriIdle[level];
-        }
-
-        private static LincolnTexts.CounterLines Counter()
-        {
-            return ava ? LincolnTexts.AvaCounter[level] : LincolnTexts.YuriCounter[level];
-        }
-
-        private static LincolnTexts.Line Pick(LincolnTexts.Line[] lines)
-        {
-            return lines[rng.Next(lines.Length)];
+            else if (ava && seen < 0)
+                pending.Add(new KeyValuePair<float,string>(Time.time + delay, Chat("enter")));
         }
 
         private static float LineSeconds()
         {
             return 4.5f + (float)rng.NextDouble() * 1.5f;
-        }
-
-        // The first line now, each next one when the one before has stayed its time.
-        private static void SayAll(List<LincolnTexts.Line> lines)
-        {
-            pending.Clear();
-            float at = Time.time;
-            for (int i = 0; i < lines.Count; i++)
-            {
-                if (i == 0)
-                    at += Say(lines[i].Get());
-                else
-                {
-                    pending.Add(new KeyValuePair<float, string>(at, lines[i].Get()));
-                    at += LineSeconds();
-                }
-            }
         }
 
         private static float Say(string text)
@@ -947,6 +970,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem gameItem, int cost)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 LincolnShop.OnBought(gameItem, cost);
@@ -965,6 +989,7 @@ namespace GunsmithExpansion
     {
         private static bool Prefix(StoreClient __instance)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return true;
             return !(LincolnShop.Here() && __instance != null && __instance.identifier == LincolnShop.DealerId);
         }
     }

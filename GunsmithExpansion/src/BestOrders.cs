@@ -97,11 +97,13 @@ namespace GunsmithExpansion
     {
         private static void Prefix(int tier, ref int caliber)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             caliber = BestOrders.PickCaliber(tier);
         }
 
         private static void Postfix(GunOrderData __result, int tier, int caliber)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             BestOrders.OnCreated(__result, tier, caliber);
         }
     }

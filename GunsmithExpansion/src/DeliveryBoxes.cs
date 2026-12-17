@@ -471,6 +471,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem gameItem, int cost)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             try
             {
                 DeliveryBoxes.OnBought(gameItem, cost);

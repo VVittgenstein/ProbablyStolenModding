@@ -43,17 +43,20 @@ namespace GunsmithExpansion
 
         internal static void Add(int points, string why)
         {
-            int r = Reputation + points;
-            ModHelper.SetModDataInt(GunsmithMod.ModId, Key, r);
+            if (points == 0) return;
+            int current = Reputation;
+            int next = (int)System.Math.Max(0L, System.Math.Min(int.MaxValue, (long)current + points));
+            ModHelper.SetModDataInt(GunsmithMod.ModId, Key, next);
+            string change = (next - current).ToString("+0;-0;0", System.Globalization.CultureInfo.InvariantCulture);
             if (StoreUIManager.Instance != null)
-                StoreUIManager.Instance.Notify(string.Format(Text.Pick("工坊名声 +{0}（{1}），现为 {2}", "Workshop reputation +{0} ({1}), now {2}"), points, why, r), "default");
-            GunsmithMod.Log("workshop reputation +" + points + " for a " + why + ", now " + r);
+                StoreUIManager.Instance.Notify(string.Format(Text.Pick("工坊名声 {0}（{1}），现为 {2}", "Workshop reputation {0} ({1}), now {2}"), change, why, next), "default");
+            GunsmithMod.Log("workshop reputation " + change + " for " + why + ", now " + next);
         }
 
-        // Before GunOrderData.OnOrderAccepted pays the order, while the gun is still the negotiated one.
-        internal static void OnOrderAccepted(GunOrderData order)
+        // Both settlement paths supply the delivered instance before the game destroys it.
+        internal static void OnOrderAccepted(GunOrderData order, GameItem gun)
         {
-            if (order == null || order.isServiceOrder || !IsSelfMade(GunOrderData.ResolveOrderGun()))
+            if (order == null || order.isServiceOrder || !IsSelfMade(gun))
                 return;
             if (Reservations.PickupOf(order) != null)
                 Add(ReservationPoints, Text.Pick("预订", "reservation"));
@@ -66,8 +69,12 @@ namespace GunsmithExpansion
         // Guns of a long-term contract (final-strategy 40: the workshop reputation sets the contracts' size).
         internal static int ContractSize()
         {
-            int r = Reputation;
-            return r >= 25 ? 6 : r >= 10 ? 5 : 4;
+            return ContractSizeFor(Reputation);
+        }
+
+        internal static int ContractSizeFor(int reputation)
+        {
+            return reputation >= 25 ? 6 : reputation >= 10 ? 5 : 4;
         }
 
         internal static void AppendTooltip(RichTextBuilder builder, GameItem item)
@@ -82,6 +89,7 @@ namespace GunsmithExpansion
     {
         private static void Postfix(GameItem item)
         {
+            if (GunsmithMod.VanillaReplaceOnlyMode) return;
             Workshop.MarkSelfMade(item);
         }
     }
