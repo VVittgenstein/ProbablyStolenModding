@@ -9,7 +9,7 @@ namespace GunsmithExpansion
     internal static class G009Data
     {
 
-        internal const string ModVersion = "0.8.9";
+        internal const string ModVersion = "0.8.10";
 
         internal const string GameVersion = "1.0.1.5";
 

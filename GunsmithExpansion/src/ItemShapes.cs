@@ -269,6 +269,49 @@ namespace GunsmithExpansion
             RolledBack
         }
 
+        // Match the identifier, atlas and sprite name from GunsItemDirectory. A saved
+        // skin can reuse the stock name on another atlas or another name on this atlas.
+        internal static bool IsOldVanillaSprite(string id, string atlas, string key)
+        {
+            if (atlas == "Items/items_weapons_ranged_antique")
+                return (id == "smg" && key == "heavy_smg") || (id == "shotgun" && key == "shotgun");
+            if (atlas != "Items/items_weapons_ranged_energy" || key != id)
+                return false;
+            return id == "printed_gun" || id == "handmade_pistol" || id == "heavy_handmade_pistol"
+                || id == "glock_receiver" || id == "revolver" || id == "stun_gun"
+                || id == "handmade_pistol_frame" || id == "heavy_handmade_pistol_frame";
+        }
+
+        private static bool HasPlaceholder(TreeNodeRender node)
+        {
+            return node != null && node.image != null && node.image.sprite == RenderHandler.unknownSprite;
+        }
+
+        private static bool TryGetLoadSprite(GameItem item, out string atlas, out string key, out bool refresh)
+        {
+            atlas = item.spriteAtlasPath;
+            key = item.spritePath;
+            refresh = false;
+            if (!GameGunLevels.Visual(item.identifier, out var host, out bool frame)
+                || (!frame && item.identifier != host.ItemId))
+                return !GunsmithMod.VanillaReplaceOnlyMode && item.useSpriteFromMod && IsManagedMod(atlas);
+
+            string replacement = frame ? host.FrameSpriteKey : host.BareSpriteKey;
+            if (IsOldVanillaSprite(item.identifier, atlas, key))
+            {
+                atlas = GunsmithMod.ModId;
+                key = replacement;
+                refresh = true;
+                return true;
+            }
+            if (atlas != GunsmithMod.ModId || key != replacement)
+                return false; // Preserve a saved replacement and its shape.
+
+            refresh = !item.useSpriteFromMod || (item is GameItemElement view
+                && (HasPlaceholder(view.background) || HasPlaceholder(view.fakeBackground)));
+            return true;
+        }
+
         // Subscribed to ModHook.OnGameLoadedLate (after SaveRecord, Cabinets, and Lincoln).
         // SaveManager.DecodeNodesInternal restores the GridShape serialized in old saves (e.g. 0.8.0's (8,7) sampled holes
         // or older 13x3 gun canvases). This pass aligns every managed item's shape safely, preserving orientation/flip and
@@ -299,34 +342,37 @@ namespace GunsmithExpansion
                     GameItem item = items[i];
                     if (item == null || IsDestroyed(item))
                         continue;
-                    // Decode restores the atlas and sprite saved by the previous version.
-                    if (GameGunLevels.Visual(item.identifier, out var host, out bool frame))
-                    {
-                        item.SetSprite(GunsmithMod.ModId, frame ? host.FrameSpriteKey : host.BareSpriteKey);
-                        item.useSpriteFromMod = true;
-                    }
-                    else if (GunsmithMod.VanillaReplaceOnlyMode) continue;
-                    if (!item.useSpriteFromMod || !IsManagedMod(item.spriteAtlasPath))
+                    if (!TryGetLoadSprite(item, out string atlas, out string key, out bool refreshSprite))
                         continue;
 
                     ShapeDef def;
-                    if (!TryGet(item.spritePath, out def))
+                    if (!TryGet(key, out def))
                         continue;
 
                     Sprite sprite;
-                    if (!TryGetModSprite(item.spriteAtlasPath, item.spritePath, out sprite))
+                    if (!TryGetModSprite(atlas, key, out sprite))
                         continue;
                     if (!SpriteMatchesDefSize(sprite, def))
                     {
-                        WarnSizeMismatchOnce(item.spriteAtlasPath, item.spritePath, sprite, def);
+                        WarnSizeMismatchOnce(atlas, key, sprite, def);
                         continue;
                     }
 
+                    if (refreshSprite)
+                    {
+                        item.SetSprite(atlas, key);
+                        item.useSpriteFromMod = true;
+                    }
                     bool shapeMismatch = !MatchesShape(item.shape, def);
                     bool modShapeChanged = !shapeMismatch && NeedsModifiedShapeRefresh(item);
                     bool placementInvalid = !IsPlacementValidInCurrentGrid(item);
                     if (!shapeMismatch && !modShapeChanged && !placementInvalid)
+                    {
+                        // Validate consumes spriteChanged for both the item and drag image.
+                        // ApplyShapeCore already validates when the layout changes.
+                        if (refreshSprite) item.Validate();
                         continue;
+                    }
 
                     AlignOutcome outcome;
                     ApplyShapeCore(item, def, allowRelocate: true, out outcome);
@@ -461,11 +507,22 @@ namespace GunsmithExpansion
             }
 
             // Tier 4: Original container cannot fit the updated shape; safely relocate to a fallback store inventory.
-            if (allowRelocate && TryRelocateToFallbackStore(item, origInv, preferred, origFlipped, origOrientation,
-                oldShape, oldModShape, oldXOrigin, oldYOrigin))
+            if (allowRelocate)
             {
-                outcome = AlignOutcome.RelocatedFallback;
-                return;
+                try
+                {
+                    if (TryRelocateToFallbackStore(item, origInv, preferred, origFlipped, origOrientation,
+                        oldShape, oldModShape, oldXOrigin, oldYOrigin))
+                    {
+                        outcome = AlignOutcome.RelocatedFallback;
+                        return;
+                    }
+                }
+                catch (Exception e) when (AttachedOnce(origInv, item))
+                {
+                    // A placement probe can also fail before Expel. Roll back the temporary mask below.
+                    GunsmithMod.Warn("ItemShapes: relocation aborted for " + DescribeItem(item) + ": " + e.Message);
+                }
             }
 
             // Tier 5: Zero-loss rollback (never destroy or orphan an item if every store inventory is completely full).
@@ -718,6 +775,53 @@ namespace GunsmithExpansion
             return null;
         }
 
+        private static bool AttachedOnce(GameInventory inventory, GameItem item)
+        {
+            if (inventory == null || !ReferenceEquals(item.parentInventory, inventory) || IsDestroyed(item)) return false;
+            int count = 0;
+            foreach (var child in inventory.childItems)
+                if (ReferenceEquals(child, item)) ++count;
+            return count == 1;
+        }
+
+        // In both grid types the inventory's pre-add callback runs before the list
+        // and parent link are written. During rollback only, let the native attach
+        // finish if this notification throws. Restore the delegate before invoking
+        // it so nested operations and changes to subscriptions keep their semantics.
+        private static void AcceptForAlignment(GameInventory destination, GameItem item, bool restoring)
+        {
+            var notify = destination.onSlotAddItemFunc;
+            if (notify == null)
+            {
+                destination.UncheckedAccept(item);
+                return;
+            }
+            Action<GameItem, GameInventory, SlotMarker> guard = (incoming, grid, marker) =>
+            {
+                if (!ReferenceEquals(incoming, item) || !ReferenceEquals(grid, destination))
+                {
+                    notify(incoming, grid, marker);
+                    return;
+                }
+                destination.onSlotAddItemFunc = notify;
+                try { notify(incoming, grid, marker); }
+                catch (Exception e) when (restoring)
+                {
+                    GunsmithMod.Warn("ItemShapes: pre-add failed while restoring " + DescribeItem(item) + ": " + e.Message);
+                }
+                // A reentrant callback may already have placed the same instance.
+                // UncheckedAccept does not repeat its membership checks after it.
+                if (item.parentInventory != null || IsDestroyed(item) || grid.childItems.Contains(item))
+                    throw new InvalidOperationException("Item changed during insertion of " + DescribeItem(item));
+            };
+            destination.onSlotAddItemFunc = guard;
+            try { destination.UncheckedAccept(item); }
+            finally
+            {
+                if (ReferenceEquals(destination.onSlotAddItemFunc, guard)) destination.onSlotAddItemFunc = notify;
+            }
+        }
+
         private static bool TryRelocateToFallbackStore(
             GameItem item,
             GameInventory origInv,
@@ -733,13 +837,19 @@ namespace GunsmithExpansion
             if (entry == null)
                 return false;
 
-            // Do not relocate non-owned items (e.g. customer repair guns on the counter) into player storage.
-            if (!GeneralHelper.IsItemOwned(item))
+            // Never pull a customer's item or the contents of the remote stash
+            // into the shop merely to make a new grid mask fit.
+            if (!ReferenceEquals(item.parentInventory, origInv) || !SaveRecord.PlayerItem(item) ||
+                HiddenStashHelper.IsInStash(item) || item.FindAllChildItems().Exists(child => !SaveRecord.PlayerItem(child)))
                 return false;
 
-            // Match GraphUtils.EmporiumTryAdd's accessible, persisted store inventories (never calling DestroyIfUnplaced,
-            // never relocating into non-persisted backInvinvElementCounter or non-player hiddenElement, and excluding
-            // contraband/stolen items from showcaseElement).
+            // This kind of scrollable grid can consume the original object in
+            // FastStackUnchecked before any add callback. Keep its saved placement.
+            if (origInv is GameGridScrollableInventory scroll && scroll.alwaysStack &&
+                origInv.childItems.Exists(other => other != item && item.MayStack(other))) return false;
+
+            // The front counter is cleared on departure and before the nightly save.
+            // Leave its existing contents and F5 restoration to their normal handlers.
             var candidates = new List<GameInventory>();
             if (MapUIManager.Instance != null && MapUIManager.Instance.isOutside)
                 AddFallback(candidates, entry.afterhourInventory, origInv);
@@ -747,7 +857,6 @@ namespace GunsmithExpansion
             AddFallback(candidates, entry.backInvinvElement, origInv);
             if (!IsRiskyForShowcase(item))
                 AddFallback(candidates, entry.showcaseElement, origInv);
-            AddFallback(candidates, entry.frontInvinvElement, origInv);
 
             int[] orientations = BuildOrientationOrder(origOrientation);
             bool[] flips = { origFlipped, !origFlipped };
@@ -779,32 +888,62 @@ namespace GunsmithExpansion
                 if (targetShape == null)
                     continue;
 
-                if (!origInv.Expel(item))
+                if (!AttachedOnce(origInv, item) || !SaveRecord.PlayerItem(item))
+                    throw new InvalidOperationException("Source changed while locating " + DescribeItem(item));
+
+                // Either inventory can throw in a callback after changing the
+                // parent link. Inspect the resulting membership before retrying.
+                try
                 {
-                    GunsmithMod.Warn("ItemShapes: could not expel " + DescribeItem(item) + " from " + DescribeInventory(origInv));
-                    return false;
+                    if (origInv.Expel(item) && item.parentInventory == null)
+                    {
+                        item.modifiedShape = targetShape;
+                        AcceptForAlignment(targetInv, item, restoring: false);
+                    }
+                }
+                catch (Exception e)
+                {
+                    GunsmithMod.Warn("ItemShapes: moving " + DescribeItem(item) + ": " + e.Message);
                 }
 
-                item.modifiedShape = targetShape;
-                if (targetInv.UncheckedAccept(item))
+                GameInventory actual = item.parentInventory;
+                if (actual != null && candidates.Contains(actual) && AttachedOnce(actual, item) &&
+                    !origInv.childItems.Contains(item) && SaveRecord.PlayerItem(item))
                 {
                     origInv.Validate();
                     GunsmithMod.Log("ItemShapes: relocated " + DescribeItem(item)
                         + " from " + DescribeInventory(origInv)
-                        + " to " + DescribeInventory(targetInv)
-                        + " at (" + targetShape.minX + "," + targetShape.minY
-                        + ") orientation=" + targetShape.orientation + " flipped=" + targetShape.flipped);
+                        + " to " + DescribeInventory(actual));
                     return true;
                 }
 
-                // Defensive recovery if UncheckedAccept ever returned false after Expel: restore previous shape first.
-                item.shape = oldShape;
-                item.modifiedShape = oldModShape;
-                item.modifiedXOrigin = oldXOrigin;
-                item.modifiedYOrigin = oldYOrigin;
-                origInv.UncheckedAccept(item);
-                GunsmithMod.Warn("ItemShapes: fallback inventory " + DescribeInventory(targetInv)
-                    + " rejected " + DescribeItem(item) + " after expel; restored to original container");
+                // A callback may have redirected this particular move to the
+                // transient counter. Never touch a pre-existing counter item.
+                if (actual != null && actual != origInv && actual == entry.frontInvinvElement &&
+                    actual.childItems.Contains(item) && SaveRecord.PlayerItem(item))
+                {
+                    try { actual.Expel(item); }
+                    catch (Exception e) { GunsmithMod.Warn("ItemShapes: returning redirected item: " + e.Message); }
+                    actual = item.parentInventory;
+                }
+                if (actual != null && actual != origInv)
+                    throw new InvalidOperationException("Unexpected inventory for " + DescribeItem(item));
+                if (actual == null && !IsDestroyed(item) && !origInv.childItems.Contains(item) &&
+                    !targetInv.childItems.Contains(item))
+                {
+                    item.shape = oldShape;
+                    item.modifiedShape = oldModShape;
+                    item.modifiedXOrigin = oldXOrigin;
+                    item.modifiedYOrigin = oldYOrigin;
+                    try { AcceptForAlignment(origInv, item, restoring: true); }
+                    catch (Exception e)
+                    {
+                        GunsmithMod.Warn("ItemShapes: restoring " + DescribeItem(item) + ": " + e.Message);
+                    }
+                }
+                if (!AttachedOnce(origInv, item) || targetInv.childItems.Contains(item))
+                    throw new InvalidOperationException("Could not restore " + DescribeItem(item) + " to " + DescribeInventory(origInv));
+                // ApplyShapeCore restores the saved transform again after the inventory's validation.
                 return false;
             }
 
@@ -857,6 +996,7 @@ namespace GunsmithExpansion
             AddInventoryTree(seen, list, entry.frontInvinvElement);
             AddInventoryTree(seen, list, entry.showcaseElement);
             AddInventoryTree(seen, list, entry.hiddenElement);
+            AddItems(seen, list, HiddenStashHelper.GetParkedItems());
             AddInventoryTree(seen, list, entry.afterhourInventory);
             AddInventoryTree(seen, list, entry.backInvinvElementCounter);
             AddInventoryTree(seen, list, entry.hirelingInv);
@@ -1029,6 +1169,187 @@ namespace GunsmithExpansion
             if (owner != null)
                 return "container(" + (owner.identifier ?? "?") + ")";
             return !string.IsNullOrEmpty(inv.identifier) ? inv.identifier : inv.GetType().Name;
+        }
+    }
+
+    // The native decoder validates each slot while the other slots are still
+    // being linked. Its per-part union can grow the gun and shift a mirrored
+    // or rotated anchor. Wait for the whole graph, then restore compatible
+    // footprints together before the carrier is emptied or migrations run.
+    internal static partial class ItemShapes
+    {
+        private sealed class DecodedFit
+        {
+            internal GameItem Gun;
+            internal GridShape Saved, Previous;
+            internal int X, Y, PreviousX, PreviousY;
+        }
+
+        private static bool SameMask(GridShape a, GridShape b)
+        {
+            return a != null && b != null && a.GetOutsideBounds() == b.GetOutsideBounds() && ShapesLocalEqual(a, b);
+        }
+
+        private static bool SameSavedItem(SaveItemNode node, GameItem item)
+        {
+            return item != null && !IsDestroyed(item) && node.uniqueId > 0 && item.uniqueId == node.uniqueId &&
+                node.identifier == item.identifier && node.unitCount == 1 && item.unitCount == 1 &&
+                item.spriteAtlasPath == node.spriteAtlasPath && item.spritePath == node.spritePath &&
+                node.itemShape != null && SameMask(item.shape, node.itemShape.Build());
+        }
+
+        private static DecodedFit ExactFit(SaveItemNode node, Dictionary<long, SaveItemNode> nodes)
+        {
+            GameItem gun = node.tempLink;
+            if (node.itemModifiedShape == null || gun.modifiedShape == null || !SameSavedItem(node, gun) ||
+                !gun.useSpriteFromMod || gun.spriteAtlasPath != GunsmithMod.ModId || !SaveRecord.PlayerItem(gun) ||
+                !G009Data.HostsByItemId.TryGetValue(node.identifier, out var host) ||
+                !host.IsFirearm || !host.Moddable || host.IsAddOn2077 || gun.IsTag("GUN_FRAME_TAG") ||
+                !G009Data.TryGetComposition(host.Code, out var spec) ||
+                !TryGet(gun.spritePath, out var def) || !MatchesShape(gun.shape, def) ||
+                !TryGetModSprite(GunsmithMod.ModId, gun.spritePath, out var sprite) || !SpriteMatchesDefSize(sprite, def))
+                return null;
+
+            var parts = Mounting.Resolve(gun, true, false, out var rejected);
+            if (rejected.Count != 0 || parts.Count != node.childItems.Count ||
+                gun.FindAllChildItems().Count != parts.Count) return null;
+            string body = spec.BareSpriteKey;
+            var seen = new HashSet<GameItem>();
+            foreach (long id in node.childItems)
+            {
+                if (!nodes.TryGetValue(id, out var child)) return null;
+                var part = child.tempLink;
+                if (!SameSavedItem(child, part) || !seen.Add(part) || !SaveRecord.PlayerItem(part) ||
+                    part.parentInventory?.GetParentItem() != gun || string.IsNullOrEmpty(part.identifier) ||
+                    !G009Data.AccessoriesByItemId.TryGetValue(part.identifier, out var accessory)) return null;
+                string uid = Mounting.GetSlotUid(part);
+                if (uid == null || !parts.TryGetValue(uid, out var actual) || actual != part ||
+                    child.itemState == null || !child.itemState.IsTag(Mounting.SlotUidTag) ||
+                    child.itemState.GetTag(Mounting.SlotUidTag).GetString() != uid) return null;
+                if (accessory.IsVanillaMod)
+                {
+                    if (part.useSpriteFromMod || part.spriteAtlasPath != accessory.VanillaSpriteAtlas ||
+                        part.spritePath != accessory.VanillaSpriteName) return null;
+                }
+                else if (!part.useSpriteFromMod || part.spriteAtlasPath != GunsmithMod.ModId ||
+                    part.spritePath != accessory.SpriteKey || !TryGet(part.spritePath, out var shape) ||
+                    !MatchesShape(part.shape, shape)) return null;
+                if (uid == spec.ConditionSlotUid && accessory.Code == spec.ConditionPartCode)
+                    body = spec.ConditionSpriteKey;
+            }
+            if (body != gun.spritePath) return null;
+
+            // A missing composition must never fall through as a matching raw
+            // union. Also require the live shape calculation to agree with GSE.
+            var saved = node.itemModifiedShape.Build();
+            var fit = (default(GridShape), 0, 0, gun.modifiedState);
+            Mounting.ApplyComposite(gun, host, ref fit);
+            if (!SameMask(fit.Item1, saved)) return null;
+            var live = gun.ComputeModifiedShapeState(null, null, null, null, null);
+            if (!SameMask(live.Item1, saved) || live.Item2 != fit.Item2 || live.Item3 != fit.Item3) return null;
+            return new DecodedFit { Gun = gun, Saved = saved, X = fit.Item2, Y = fit.Item3,
+                Previous = gun.modifiedShape, PreviousX = gun.modifiedXOrigin, PreviousY = gun.modifiedYOrigin };
+        }
+
+        private static void RestoreDecodedGrid(GameInventory grid, List<DecodedFit> group,
+            Dictionary<GameItem, SaveItemNode> savedItems)
+        {
+            var members = grid.childItems;
+            if (!GetGridDimensions(grid, out int width, out int height)) return;
+            foreach (var plan in group)
+            {
+                var at = plan.Saved;
+                if (!AttachedOnce(grid, plan.Gun) || at.minX < 0 || at.minY < 0 ||
+                    at.minX > width - at.globalWidth || at.minY > height - at.globalHeight) return;
+                // Reject an already overlapping save even if a neighbour has
+                // moved in the meantime. Current obstacles are checked below.
+                foreach (var other in members)
+                {
+                    if (other == plan.Gun) continue;
+                    if (!savedItems.TryGetValue(other, out var peer) || peer.itemModifiedShape == null ||
+                        at.Intersects(peer.itemModifiedShape.Build(), null)) return;
+                }
+            }
+
+            bool committed = false;
+            try
+            {
+                foreach (var plan in group)
+                {
+                    plan.Gun.modifiedShape = plan.Saved;
+                    plan.Gun.modifiedXOrigin = plan.X;
+                    plan.Gun.modifiedYOrigin = plan.Y;
+                }
+                // No ignored neighbours. Let the real inventory test every final
+                // mask with the complete set of proposed positions visible.
+                foreach (var plan in group)
+                    if (!CanPlaceInSameGrid(grid, plan.Gun, plan.Saved)) return;
+                committed = true;
+            }
+            finally
+            {
+                if (!committed)
+                    foreach (var plan in group)
+                    {
+                        plan.Gun.modifiedShape = plan.Previous;
+                        plan.Gun.modifiedXOrigin = plan.PreviousX;
+                        plan.Gun.modifiedYOrigin = plan.PreviousY;
+                    }
+            }
+            foreach (var plan in group) plan.Gun.Validate();
+        }
+
+        [HarmonyPatch(typeof(SaveManager), nameof(SaveManager.DecodeNodes))]
+        private static class DecodedGridPatch
+        {
+            private static void Postfix(List<SaveItemNode> __0)
+            {
+                if (SaveManager.IsDecoding || GunsmithMod.VanillaReplaceOnlyMode || __0 == null) return;
+                try
+                {
+                    if (!__0.Exists(n => n?.tempLink?.spriteAtlasPath == GunsmithMod.ModId &&
+                        n.childItems != null && n.childItems.Count != 0 && IsGridInventory(n.tempLink.parentInventory) &&
+                        !string.IsNullOrEmpty(n.identifier) && G009Data.HostsByItemId.ContainsKey(n.identifier))) return;
+                    var nodes = new Dictionary<long, SaveItemNode>();
+                    var saved = new Dictionary<GameItem, SaveItemNode>();
+                    var groups = new Dictionary<GameInventory, List<DecodedFit>>();
+                    foreach (var node in __0)
+                    {
+                        if (node == null || node.tempLink == null || nodes.ContainsKey(node.uuid) || saved.ContainsKey(node.tempLink)) return;
+                        nodes.Add(node.uuid, node);
+                        saved.Add(node.tempLink, node);
+                    }
+                    foreach (var node in __0)
+                    {
+                        var grid = node.tempLink.parentInventory;
+                        if (!IsGridInventory(grid) || node.childItems == null || node.childItems.Count == 0 ||
+                            string.IsNullOrEmpty(node.identifier) || !G009Data.HostsByItemId.ContainsKey(node.identifier)) continue;
+                        var plan = ExactFit(node, nodes);
+                        if (plan == null) continue;
+                        if (!groups.TryGetValue(grid, out var group)) groups.Add(grid, group = new List<DecodedFit>());
+                        group.Add(plan);
+                    }
+                    foreach (var group in groups) RestoreDecodedGrid(group.Key, group.Value, saved);
+                }
+                catch (Exception e)
+                {
+                    // A compatibility check must never abort PlayerStore.DecodeSaveItem.
+                    GunsmithMod.Warn("ItemShapes: decoded grid check: " + e.Message);
+                }
+            }
+        }
+    }
+
+    // DecodeNodesInternal normally restores the saved atlas/key without changing useSpriteFromMod.
+    // Keep the factory's whole selection before a cabinet slot first validates the item.
+    [HarmonyPatch(typeof(SaveManager), "IsRetiredItemSprite", new[] { typeof(SaveItemNode) })]
+    internal static class VanillaGunSavedSpritePatch
+    {
+        private static void Postfix(SaveItemNode __0, ref bool __result)
+        {
+            if (!__result && SaveManager.IsDecoding && __0 != null
+                && ItemShapes.IsOldVanillaSprite(__0.identifier, __0.spriteAtlasPath, __0.spritePath))
+                __result = true;
         }
     }
 

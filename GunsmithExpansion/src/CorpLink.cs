@@ -10,8 +10,7 @@ namespace GunsmithExpansion
     // current/008 quote 3 point 24, quote 4 point 24). When that mod is enabled, and only then:
     //   - Meridian Ballistics' order form also lists this mod's guns of the maker meridian, in tiers one to three, on
     //     pages after its own first page. final-strategy 11 keeps the special tier to what sellers bring, so it is not listed.
-    //     A gun opens at the licence of its tier. Price and weekly limit are that mod's rule for an order; they are to be
-    //     settled with groups two to four of the round (round-items.md).
+    //     MinTier uses the current tier. CorpPresence handles access, prices, limits, the cart and delivery.
     //   - Its delivery crates are as wide as this mod's widest gun, 17 cells instead of 12, or the longer guns would not
     //     fit. Height stays 10.
     //   - Its factory refurbishing makes a new gun of the same identifier (MeridianCo.MakeRefurbished), which clears this
@@ -32,10 +31,10 @@ namespace GunsmithExpansion
     // The patches go on when the item directory is built: every mod is loaded by then, and no saved crate has been
     // read yet, so a crate holding a long gun comes back at its full width. The game's own [HarmonyPatch] pass runs before
     // that mod may have loaded, so it cannot be used for these.
-    internal static class CorpLink
+    internal static partial class CorpLink
     {
         private const string CorpAssembly = "CorpPresence";
-        private const int PerPage = 8; // as the pages of that mod's parts
+        private const int PerPage = 8; // 1.4.5: 440 high, 56 header, 70 footer, 36 per row
         private const int CrateWidth = 12;
         private const int CrateHeight = 10;
 
@@ -48,18 +47,20 @@ namespace GunsmithExpansion
         private static Type windowType;
         private static Type uiType;
         private static bool pagerFailed;
+        private static Func<float, float, int, int, string, int> orderPage;
+        private static bool Active => !GunsmithMod.VanillaReplaceOnlyMode && ModHelper.IsModRunning(CorpAssembly);
 
+        // Items calls Apply unconditionally in full mode. Removing CorpLink.Meridian.cs
+        // also removes the call to LinkMeridian, without any changes to Items.
+        static partial void LinkMeridian();
         internal static void Apply()
         {
-            if (GunsmithMod.VanillaReplaceOnlyMode) return;
-            if (tried)
+            if (tried || !Active)
                 return;
             tried = true;
-            if (!ModHelper.IsModRunning(CorpAssembly))
-                return;
             try
             {
-                Link();
+                LinkMeridian();
             }
             catch (Exception e)
             {
@@ -75,39 +76,42 @@ namespace GunsmithExpansion
             return type;
         }
 
-        private static T Need<T>(T member, string name) where T : class
-        {
-            if (member == null)
-                throw new MissingMemberException(name);
-            return member;
-        }
-
-        private static void Link()
+        private static void Link(List<GunDef> guns)
         {
             Type meridian = NeedType("CorpPresence.MeridianCo");
             Type entry = NeedType("CorpPresence.CatalogEntry");
             Type crates = NeedType("CorpPresence.Crates");
             windowType = NeedType("CorpPresence.UI.CompanyWindow");
-            uiType = NeedType("CorpPresence.UI.Ui");
             MethodBase catalog = ModReflect.Target(meridian, "get_Catalog");
             MethodBase shell = ModReflect.Target(crates, "CreateShell");
-            MethodBase order = ModReflect.Target(windowType, "DrawEquipmentOrder");
-
-            var guns = new List<GunDef>();
-            foreach (GunDef d in Catalog.Guns)
+            var old = ModReflect.GetStatic<Array>(meridian, "AllEntries");
+            ownEntries = ModReflect.GetStatic(meridian, "Entries");
+            MethodBase order;
+            try
             {
-                crateWidth = Math.Max(crateWidth, WidthOf(d));
-                if (d.Maker == "meridian" && TierOf(d) > 0)
-                    guns.Add(d);
+                order = ModReflect.Target(windowType, "VisibleOrderRows", new[] { typeof(Rect), typeof(float), ownEntries.GetType() });
+                orderPage = ModReflect.StaticMethod<Func<float, float, int, int, string, int>>(windowType, "OrderPage");
             }
-            guns.Sort((a, b) => TierOf(a) != TierOf(b) ? TierOf(a) - TierOf(b) : a.Value - b.Value);
+            catch (ModReflectAccessException)
+            {
+                // Older builds render the entire array, with no shared order pager.
+                order = ModReflect.Target(windowType, "DrawEquipmentOrder");
+                uiType = NeedType("CorpPresence.UI.Ui");
+            }
+
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (object original in old)
+                ids.Add(ModReflect.Get<string>(original, "Id"));
             Func<string, GameItem> factory = ModReflect.Has(ModReflect.New(entry), "Factory")
                 ? ModReflect.StaticMethod<Func<string, GameItem>>(meridian, "MakeNew") : null;
             var entries = new List<object>();
             foreach (GunDef d in guns)
             {
+                string id = "@" + d.Id;
+                if (ids.Contains(d.Id) || !ids.Add(id))
+                    continue;
                 object e = ModReflect.New(entry);
-                ModReflect.Set(e, "Id", "@" + d.Id); // the @ and the page make MeridianCo.MakeNew build it factory new, as its own guns
+                ModReflect.Set(e, "Id", id);
                 ModReflect.Set(e, "Page", "制式");
                 ModReflect.Set(e, "MinTier", TierOf(d));
                 ModReflect.Set(e, "Label", d.NameZh);
@@ -117,13 +121,12 @@ namespace GunsmithExpansion
                 entries.Add(e);
             }
 
-            var old = ModReflect.GetStatic<Array>(meridian, "AllEntries");
+            // OrderEntryError checks membership by reference. Use the same objects
+            // for the visible rows, cart keys and MakeOrdered's catalog lookup.
             Array merged = Array.CreateInstance(entry, old.Length + entries.Count);
             Array.Copy(old, merged, old.Length);
             for (int i = 0; i < entries.Count; i++)
                 merged.SetValue(entries[i], old.Length + i);
-            mergedEntries = merged;
-            ownEntries = ModReflect.GetStatic(meridian, "Entries");
             gunPages = new Array[(entries.Count + PerPage - 1) / PerPage];
             for (int p = 0; p < gunPages.Length; p++)
             {
@@ -138,7 +141,9 @@ namespace GunsmithExpansion
             var harmony = new Harmony("mod." + GunsmithMod.ModId);
             harmony.Patch(catalog, postfix: new HarmonyMethod(AccessTools.Method(typeof(CorpLink), nameof(CatalogPostfix))));
             harmony.Patch(shell, postfix: new HarmonyMethod(AccessTools.Method(typeof(CorpLink), nameof(ShellPostfix))));
-            harmony.Patch(order, prefix: new HarmonyMethod(AccessTools.Method(typeof(CorpLink), nameof(OrderPrefix))));
+            string prefix = orderPage == null ? nameof(OrderPrefix) : nameof(RowsPrefix);
+            harmony.Patch(order, prefix: new HarmonyMethod(AccessTools.Method(typeof(CorpLink), prefix)));
+            mergedEntries = merged;
             GunsmithMod.Log("linked with CorpPresence: " + entries.Count + " guns on the Meridian form" + (factory != null ? ", made by MeridianCo.MakeNew" : "")
                 + ", crates " + crateWidth + " x " + CrateHeight);
         }
@@ -160,13 +165,13 @@ namespace GunsmithExpansion
         // have compiled the array into the getter.)
         private static void CatalogPostfix(ref object __result)
         {
-            if (mergedEntries != null)
+            if (mergedEntries != null && Active)
                 __result = mergedEntries;
         }
 
         private static void ShellPostfix(GameItem __result)
         {
-            if (__result == null)
+            if (__result == null || mergedEntries == null || !Active)
                 return;
             foreach (GameInventory inside in GraphUtils.FindChildrenType<GameInventory>(__result))
             {
@@ -180,10 +185,36 @@ namespace GunsmithExpansion
             }
         }
 
-        // Its first page has no pager and shows every entry it is given, 8 fit; the buttons stand where its parts page has them.
+        private static bool IsMeridianForm(object entries)
+        {
+            return mergedEntries != null && !pagerFailed && gunPages.Length > 0 && ReferenceEquals(entries, ownEntries) && Active;
+        }
+
+        // In 1.4.5 DrawEquipmentOrder delegates to VisibleOrderRows. Let its own
+        // OrderPage handle Ui.Button, page reset and bounds. Each selectable unit
+        // is a complete page so the six company rows keep the first page to themselves.
+        private static bool RowsPrefix(Rect __0, object __2, ref object __result)
+        {
+            if (!IsMeridianForm(__2))
+                return true;
+            try
+            {
+                page = orderPage(__0.x, __0.yMax - 70f, gunPages.Length + 1, 1, "meridian/0");
+                __result = page == 0 ? ownEntries : gunPages[page - 1];
+                return false;
+            }
+            catch (Exception e)
+            {
+                pagerFailed = true;
+                GunsmithMod.Warn("the Meridian form's pages are off: " + e.Message);
+                return true;
+            }
+        }
+
+        // Legacy DrawEquipmentOrder has no pager on the equipment tab.
         private static void OrderPrefix(Rect __0, ref object __1)
         {
-            if (gunPages == null || pagerFailed || !ReferenceEquals(__1, ownEntries))
+            if (!IsMeridianForm(__1))
                 return;
             try
             {
