@@ -534,8 +534,14 @@ namespace F5SnapshotSave
         // is loaded through NewGameData.saveFile (SaveFiles.ResolveLoadFile) and is checked against its own entry in the
         // slot's history. Up to 0.5.0 every load was checked against the slot's newest save (preview_<slot>), so the
         // snapshot of an F5 save that had moved into the history was not used.
-        internal static bool BelongsToLoadedSave(PlayerStore store, StoreStation station, out string reason, DateTime? markedSaveTime = null)
+        internal static bool BelongsToLoadedSave(PlayerStore store, StoreStation station, out string reason,
+            DateTime? markedSaveTime = null, bool indexFaulted = false)
         {
+            if (!markedSaveTime.HasValue && indexFaulted)
+            {
+                reason = "save index unavailable";
+                return false;
+            }
             reason = null;
             int day = Legacy.ParseInt(Get(DayKey), -1);
             int state = Legacy.ParseInt(Get(StateKey), -1);
@@ -578,38 +584,34 @@ namespace F5SnapshotSave
             saved = DateTime.MinValue;
             which = "slot";
             string file = NewGameData.Instance != null ? NewGameData.Instance.saveFile : null;
-            if (!string.IsNullOrEmpty(file))
+            bool history = !string.IsNullOrEmpty(file) && !string.Equals(file, SaveFiles.Slot(slot), StringComparison.OrdinalIgnoreCase);
+            if (history) which = file;
+            DateTime observed = DateTime.MinValue;
+            bool success = LegacyIndex.WithoutHealing(() =>
             {
-                try
+                if (history)
                 {
-                    List<SaveHistoryEntry> history = SaveFiles.LoadHistory(slot);
-                    if (history != null)
-                    {
-                        foreach (SaveHistoryEntry entry in history)
-                        {
-                            if (entry != null && string.Equals(entry.file, file, StringComparison.Ordinal))
-                            {
-                                saved = entry.saveDateTime;
-                                which = file;
-                                return true;
-                            }
-                        }
-                    }
-                    which = file;
+                    if (!LegacyIndex.TryRead("history_" + slot, new List<SaveHistoryEntry>(), out var rows) || rows == null)
+                        return;
+                    var entry = rows.Find(row => row != null && row.file == file);
+                    if (entry != null) observed = entry.saveDateTime;
                 }
-                catch (Exception e)
-                {
-                    UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "reading the history of slot " + slot + " failed: " + e);
-                    which = file;
-                }
-                int owner, day;
-                return SaveFiles.TryParseHistoryName(System.IO.Path.GetFileNameWithoutExtension(file), out owner, out day, out saved) && owner == slot;
+                else if (LegacyIndex.TryRead<SavePreviewData>("preview_" + slot, null, out var preview) &&
+                    preview != null && preview.slotId == slot)
+                    observed = preview.lastSaveDateTime;
+            });
+            if (success && observed.Year > 1)
+            {
+                saved = observed;
+                return true;
             }
-            SavePreviewData preview = SaveFiles.IndexLoad<SavePreviewData>("preview_" + slot, null);
-            if (preview == null)
-                return false;
-            saved = preview.lastSaveDateTime;
-            return true;
+            if (!history || !file.EndsWith(".es3", StringComparison.Ordinal)) return false;
+            try
+            {
+                return SaveFiles.TryParseHistoryName(file.Substring(0, file.Length - 4), out int owner, out int _, out saved)
+                    && owner == slot && saved.Year > 1;
+            }
+            catch (Exception) { return false; }
         }
 
         // Reads the snapshot of the save that was loaded, in ModHook.OnGameLoadedLate, with the adapters collected for

@@ -29,7 +29,8 @@ namespace F5SnapshotSave
             return (ModConfig.Find(F5SnapshotSaveMod.ModId)?.Get(key) as ConfigEntry<bool>)?.Value ?? true;
         }
 
-        private const string Section = "存档 / Saves / Сохранения";
+        internal const string Section = "存档 / Saves / Сохранения";
+        internal const string MigrationActionId = "migrate_legacy_saves";
         private static ConfigEntry<bool> limitManual;
         private static ConfigEntry<bool> matchGame;
         private static ConfigEntry<int> manualLimit;

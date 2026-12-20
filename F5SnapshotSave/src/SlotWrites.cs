@@ -11,6 +11,7 @@ namespace F5SnapshotSave
         private readonly PlayerStore store;
         internal readonly int RequestedSlot;
         internal int Slot { get; private set; } = -1;
+        internal SavePreviewData ExpectedPreview;
         internal bool Failed;
         internal bool Confirmed { get { return Slot >= 0 && !Failed; } }
 

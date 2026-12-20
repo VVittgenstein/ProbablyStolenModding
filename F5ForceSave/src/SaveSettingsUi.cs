@@ -35,12 +35,28 @@ namespace F5ForceSave
             b.End();
             return false;
         }
+
+        private static void Postfix(CustomUIBuilder b, ModConfig config, ConfigEntry entry, bool __runOriginal)
+        {
+            if (!__runOriginal || config?.ModId != F5ForceSaveMod.ModId || entry?.Key != SaveSettings.ExitKey ||
+                entry.Section != SaveSettings.Section) return;
+            try { LegacyMigrationUi.AppendRow(b, config); }
+            catch (Exception e) { Debug.LogWarning(F5ForceSaveMod.LogPrefix + "migration settings row: " + e.GetType().Name); }
+        }
     }
 
     internal sealed class SaveSettingsControls
     {
         private const string ConfirmWindowId = "f5forcesave_confirm_limit";
         private static WeakReference<SaveSettingsControls> active;
+        private static WeakReference<CustomUIElement> builtAction;
+        private readonly CustomUIElement action;
+
+        internal static void RememberAction(CustomUIElement element)
+        {
+            builtAction = new WeakReference<CustomUIElement>(element);
+        }
+
         private readonly CustomUIWindow window;
         private readonly ModConfig config;
         private readonly CustomUIElement limit, match, slider, value;
@@ -52,6 +68,8 @@ namespace F5ForceSave
         {
             this.window = window;
             this.config = config;
+            if (builtAction != null && builtAction.TryGetTarget(out var button) && button.IsAlive &&
+                button.root.transform.IsChildOf(window.root.transform)) action = button;
             limit = window.Get(SaveSettings.LimitKey);
             match = window.Get(SaveSettings.MatchKey);
             slider = window.Get(SaveSettings.CountKey);
@@ -99,6 +117,7 @@ namespace F5ForceSave
             slider.SetInteractable(SaveSettings.CanAdjust(limit.GetBool(), matched));
             match.SetInteractable(limit.GetBool());
             value.SetText(count.ToString(CultureInfo.InvariantCulture));
+            LegacyMigrationUi.RefreshOwner(action);
         }
 
         internal bool MatchesApplied(ModConfig target)

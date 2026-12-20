@@ -4,7 +4,7 @@ using System.Globalization;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5ForceSave")]
-[assembly: System.Reflection.AssemblyVersion("1.9.4.0")]
+[assembly: System.Reflection.AssemblyVersion("1.9.5.0")]
 
 namespace F5ForceSave
 {
@@ -16,6 +16,7 @@ namespace F5ForceSave
         internal const string LogPrefix = "[F5ForceSave] ";
         private static UnityEngine.GameObject host;
         private static F5Listener activeListener;
+        internal static bool ListenerActive { get { return activeListener != null && activeListener.isActiveAndEnabled; } }
 
         public void Init(ModManifest manifest)
         {
@@ -60,6 +61,8 @@ namespace F5ForceSave
             try
             {
                 PerfCoordinator.Enable();
+                SaveDetails.ObserveIndex();
+                LegacyExclusions.ObserveIndex();
                 ExitSave.Resume();
                 ModHook.OnGameLoadedLate -= ExitSave.Loaded;
                 ModHook.OnGameLoadedLate += ExitSave.Loaded;
@@ -85,7 +88,9 @@ namespace F5ForceSave
 
         internal static void CancelInput(F5Listener source)
         {
-            if (ReferenceEquals(activeListener, source)) QuickLoad.Reset();
+            if (!ReferenceEquals(activeListener, source)) return;
+            LegacyMigration.Shutdown();
+            QuickLoad.Reset();
         }
 
         internal static void HostDestroyed(F5Listener source)
@@ -98,6 +103,7 @@ namespace F5ForceSave
 
         private static void StopServices()
         {
+            LegacyMigration.Shutdown();
             QuickLoad.Reset();
             PerfCoordinator.Disable();
             UnityEngine.Application.wantsToQuit -= ExitSave.BeforeQuit;
@@ -186,11 +192,16 @@ namespace F5ForceSave
 
         private void OnDestroy() { F5ForceSaveMod.HostDestroyed(this); }
 
-        private void OnApplicationQuit() { ExitSave.TrySave("application quit"); }
+        private void OnApplicationQuit()
+        {
+            LegacyMigration.Shutdown();
+            ExitSave.TrySave("application quit");
+        }
 
         private void Update()
         {
             ExitSave.ContinueInShop(EmporiumEntry.Instance, UnityEngine.Time.frameCount);
+            if (LegacyMigration.Tick()) return;
             // SuppressHotkeys is true while the game options wait for a key to bind and in the frame that ends the
             // wait, so pressing either key there binds it without saving or loading.
             if (KeyBindHelper.SuppressHotkeys || UnityEngine.Time.unscaledTime < nextAllowedTime || QuickLoad.Pending)
@@ -425,7 +436,7 @@ namespace F5ForceSave
                 return beforeSleep ? Text.SleepFailed() : Text.Failed();
             saved = true;
             int waiting = CustomerQueue.Count(store.storeClientManager);
-            QuickHistory.RecordLatest(write.Slot, SaveDetails.Make(store, station, waiting));
+            write.RecordDetails(SaveDetails.Make(store, station, waiting));
             return beforeSleep
                 ? Text.SleepSaved(station.dayCounter, store.storeState, DateTime.Now)
                 : Text.Saved(station.dayCounter, store.storeState, DateTime.Now, waiting);
@@ -582,8 +593,12 @@ namespace F5ForceSave
             if (!QuickHistory.Handles() || !PlayerStore.HasInstance) return;
             PlayerStore store = PlayerStore.Instance;
             StoreStation station = StoreStation.Instance;
-            if (store == null || station == null || entry == null || !ModHelper.HasModData(F5ForceSaveMod.ModId, DayKey))
+            if (store == null || station == null || entry == null) return;
+            if (!ModHelper.HasModData(F5ForceSaveMod.ModId, DayKey))
+            {
+                LegacyMigration.RepairLoaded(store, station.dayCounter);
                 return;
+            }
 
             var shutterState = ShutterRestore.ReadState(store.storeState, station.dayCounter);
             batch.SkipReport = shutterState.HasValue;
@@ -595,6 +610,7 @@ namespace F5ForceSave
             {
                 UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "extra save data for day " + day + " state " + state
                     + " does not match the loaded day " + station.dayCounter + " state " + (int)store.storeState + "; not applied");
+                LegacyMigration.RepairLoaded(store, station.dayCounter);
                 Clear(store);
                 return;
             }
@@ -621,28 +637,11 @@ namespace F5ForceSave
             if (queue == null && store.storeState == PlayerStore.StoreState.OPEN)
                 UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "this F5 save was made while open by a version before 1.2.0; the customers waiting at that time were not stored");
 
-            MarkLoadedSave(store);
+            LegacyMigration.RepairLoaded(store, station.dayCounter);
             UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "restored an F5 save of day " + day + " in state " + store.storeState
                 + "; front counter items: " + (string.IsNullOrEmpty(frontCounter) ? "none" : entry.frontInvinvElement.childItems.Count.ToString(CultureInfo.InvariantCulture))
                 + "; waiting customers: " + (waiting != null ? waiting.Count.ToString(CultureInfo.InvariantCulture) : "not stored"));
             Clear(store);
-        }
-
-        // 1.8.0: the loaded save holds F5 data; its record in the save index gets the mark if it has none (QuickMark).
-        private static void MarkLoadedSave(PlayerStore store)
-        {
-            try
-            {
-                NewGameData data = NewGameData.Instance;
-                int slot = data != null ? data.saveSlot : store.saveSlotId;
-                string file = data != null ? data.saveFile : null;
-                if (QuickMark.EnsureMarked(slot, file))
-                    UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "marked the loaded F5 save as an F5 save in the save index: slot " + slot + ", " + (string.IsNullOrEmpty(file) ? "the slot file" : file));
-            }
-            catch (Exception e)
-            {
-                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "marking the loaded F5 save in the save index failed: " + e);
-            }
         }
 
         private static void Set(PlayerStore store, string key, string value)
@@ -668,12 +667,12 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(SaveFiles), nameof(SaveFiles.RotateIntoHistory))]
     internal static class RotateIntoHistoryPatch
     {
-        private static void Prefix(bool __runOriginal, out QuickHistory.RotationState __state)
+        private static void Prefix(int slotId, bool __runOriginal, out QuickHistory.RotationState __state)
         {
             __state = default;
             if (!__runOriginal) return;
             __state = QuickHistory.SaveRotation();
-            QuickHistory.BeginRotation(QuickSave.InProgress);
+            QuickHistory.BeginSlotRotation(slotId, QuickSave.InProgress);
         }
 
         private static void Finalizer(QuickHistory.RotationState __state)
@@ -775,6 +774,7 @@ namespace F5ForceSave
             __state = 0;
             if (!__runOriginal) return;
             __state = ++depth;
+            LegacyMigration.InvalidateRun();
             PerfCoordinator.Refresh();
         }
 

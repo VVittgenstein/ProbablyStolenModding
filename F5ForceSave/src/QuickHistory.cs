@@ -15,16 +15,18 @@ namespace F5ForceSave
     // and the listing of history files found on disk do not delete F5 saves.
     // An F5 save is told by the mark in its save time (QuickMark). F5 saves made before 1.8.0 have no mark; for them the list
     // of 1.4.0 to 1.7.0 under LegacyKey (the save times in whole seconds of the F5 saves of all slots) is read, and no longer
-    // written. Loading such a save puts the mark on its record (QuickMark.EnsureMarked). F5 Quick Save Plus (F5SnapshotSave)
+    // written. Loading or migrating a verified save can restore the mark and its details. F5 Quick Save Plus (F5SnapshotSave)
     // marks and counts in the same way. On the Load Game screen the day and money of every save end with " | F5" or
-    // " | Auto", and an F5 save made since 1.8.0 shows a second line (SaveDetails).
+    // " | Auto", and an F5 save with known details shows a second line (SaveDetails).
     internal static class QuickHistory
     {
         internal const string LegacyKey = "f5_quick_saves";
+        internal const string ExcludedKey = "f5_quick_not_f5";
 
-        private static bool trimming;
-        private static bool newQuickSave;
-        private static bool latestIsAuto;
+        [ThreadStatic] private static bool trimming;
+        [ThreadStatic] private static bool newQuickSave;
+        [ThreadStatic] private static bool latestIsAuto;
+        [ThreadStatic] private static int? rotatingSlot;
         private static Queue<DateTime> pendingLabels = new Queue<DateTime>();
         private static HashSet<long> labelLegacy;
         private static Dictionary<long, SaveDetails.Record> labelDetails;
@@ -45,11 +47,13 @@ namespace F5ForceSave
         internal struct RotationState
         {
             internal bool Entered, Trimming, Quick, Auto;
+            internal int Slot;
         }
 
         internal static RotationState SaveRotation()
         {
-            return new RotationState { Entered = true, Trimming = trimming, Quick = newQuickSave, Auto = latestIsAuto };
+            return new RotationState { Entered = true, Trimming = trimming, Quick = newQuickSave, Auto = latestIsAuto,
+                Slot = rotatingSlot ?? -1 };
         }
 
         internal static void RestoreRotation(RotationState state)
@@ -58,6 +62,7 @@ namespace F5ForceSave
             trimming = state.Trimming;
             newQuickSave = state.Quick;
             latestIsAuto = state.Auto;
+            rotatingSlot = state.Slot;
         }
 
         internal sealed class LabelState
@@ -84,9 +89,16 @@ namespace F5ForceSave
 
         internal static void BeginRotation(bool quick)
         {
+            rotatingSlot = -1;
             trimming = Handles();
             newQuickSave = quick;
             latestIsAuto = !quick;
+        }
+
+        internal static void BeginSlotRotation(int slotId, bool quick)
+        {
+            BeginRotation(quick);
+            if (trimming) rotatingSlot = slotId;
         }
 
         // SaveFiles.RestoreHistoryFromDisk (the game 1.0.0.12): the slot file is already in place and takes one place of
@@ -94,10 +106,11 @@ namespace F5ForceSave
         // seconds, RebuiltPreviewPatch) takes none. No save is being made, so no F5 save is deleted.
         internal static void BeginRestore(int slotId)
         {
+            rotatingSlot = -1;
             bool auto = false;
             try
             {
-                SavePreviewData preview = SaveFiles.IndexLoad<SavePreviewData>("preview_" + slotId, null);
+                if (!LegacyIndex.TryPreview(slotId, out var preview, out _)) preview = null;
                 HashSet<long> legacy = preview == null || QuickMark.Has(preview.lastSaveDateTime) ? null : LoadLegacy();
                 auto = preview != null && !IsQuick(preview.lastSaveDateTime, legacy) && !IsRelisted(preview.lastSaveDateTime, legacy);
             }
@@ -122,9 +135,10 @@ namespace F5ForceSave
                 int perKind = Math.Max(1, keepCount + 1);
                 HashSet<long> legacy = null;
                 int quickLimit = SaveSettings.LimitManual ? SaveSettings.ManualLimit : 0;
-                keepCount = OrderForRetention(history, latestIsAuto, newQuickSave, perKind, quickLimit,
-                    entry => entry != null && (QuickMark.Has(entry.saveDateTime) || IsQuick(entry.saveDateTime, legacy ?? (legacy = LoadLegacy()))),
-                    entry => entry != null && IsRelisted(entry.saveDateTime, legacy));
+                keepCount = OrderForRetentionCore(history, latestIsAuto, newQuickSave, perKind, quickLimit,
+                    entry => entry != null && (QuickMark.Has(entry.saveDateTime) || IsQuick(entry.saveDateTime, legacy ?? (legacy = ForRetention(history)))),
+                    entry => entry != null && IsRelisted(entry.saveDateTime, legacy),
+                    () => !(legacy is LegacyExclusions.Seconds view) || view.ClassificationReliable);
                 if (history.Count == keepCount)
                     return;
                 var names = new List<string>();
@@ -152,18 +166,44 @@ namespace F5ForceSave
         internal static int OrderForRetention(List<SaveHistoryEntry> history, bool latestIsAuto, bool newQuick, int autoLimit,
             int quickLimit, Func<SaveHistoryEntry, bool> isQuick, Func<SaveHistoryEntry, bool> isRelisted)
         {
+            return OrderForRetentionCore(history, latestIsAuto, newQuick, autoLimit, quickLimit, isQuick, isRelisted, null);
+        }
+
+        private static int OrderForRetentionCore(List<SaveHistoryEntry> history, bool latestIsAuto, bool newQuick, int autoLimit,
+            int quickLimit, Func<SaveHistoryEntry, bool> isQuick, Func<SaveHistoryEntry, bool> isRelisted,
+            Func<bool> classificationReliable)
+        {
             var quick = new List<bool>(history.Count);
             var relisted = new List<bool>(history.Count);
             int quickCount = 0;
+            int lastQuickIndex = -1;
             foreach (SaveHistoryEntry entry in history)
             {
                 bool q = isQuick(entry);
                 quick.Add(q);
                 relisted.Add(!q && isRelisted(entry));
                 if (q)
+                {
+                    lastQuickIndex = quick.Count - 1;
                     quickCount++;
+                }
             }
-            int quickRoom = quickLimit > 0 && newQuick ? Math.Max(quickLimit - 1, quickCount - 1) : int.MaxValue;
+            // Legacy reads are lazy. Decide whether the oldest manual save is known after classifying every row.
+            bool uncertainOldestManual = false;
+            if (lastQuickIndex >= 0)
+            {
+                uncertainOldestManual = classificationReliable != null && !classificationReliable();
+                var oldest = history[lastQuickIndex];
+                for (int j = 0; j < history.Count && !uncertainOldestManual; j++)
+                {
+                    if (!relisted[j]) continue;
+                    var row = history[j];
+                    uncertainOldestManual = j > lastQuickIndex ||
+                        (row != null && oldest != null && row.saveDateTime <= oldest.saveDateTime);
+                }
+            }
+            int quickRoom = quickLimit > 0 && newQuick && !uncertainOldestManual
+                ? Math.Max(quickLimit - 1, quickCount - 1) : int.MaxValue;
             int autoRoom = Math.Max(1, autoLimit) - (latestIsAuto ? 1 : 0);
             var keep = new List<SaveHistoryEntry>();
             var drop = new List<SaveHistoryEntry>();
@@ -194,22 +234,49 @@ namespace F5ForceSave
         {
             try
             {
-                DateTime? marked;
-                if (QuickMark.EnsureMarkedAndRead(slotId, null, out marked))
-                    UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "the F5 save of slot " + slotId + " had no mark; it was added afterwards");
-                if (!marked.HasValue)
+                if (slotId < 0 || !Handles() || !SaveDetails.Valid(details)) return;
+                var commit = SlotCommit.Recording ?? QuickSave.Writing;
+                if (!LegacyIndex.TryPreview(slotId, out var preview, out _) ||
+                    (commit != null && !MatchesCommit(slotId, preview, commit)))
                 {
-                    SavePreviewData preview = SaveFiles.IndexLoad<SavePreviewData>("preview_" + slotId, null);
-                    if (preview == null || preview.lastSaveDateTime.Year <= 1)
-                        return;
-                    marked = preview.lastSaveDateTime;
+                    SaveUIManager.InvalidateCache();
+                    return;
                 }
-                SaveDetails.Add(marked.Value, details);
+                if (!QuickMark.Has(preview.lastSaveDateTime))
+                {
+                    if (!LegacyIndex.TrySnapshot(out var snapshot) || !snapshot.Slots.TryGetValue(slotId, out var slot) ||
+                        !LegacyIndex.SamePreview(preview, slot.Preview) || snapshot.PreviewCollides(slotId))
+                    {
+                        SaveUIManager.InvalidateCache();
+                        return;
+                    }
+                    var change = new IndexChange { Slot = slotId, Active = snapshot.Active, IsPreview = true,
+                        Before = slot, After = slot.Copy(), MayWrite = Handles };
+                    change.Rows.Add(-1);
+                    change.After.Preview.lastSaveDateTime = QuickMark.Apply(preview.lastSaveDateTime);
+                    if (!LegacyIndex.TryCommitKey(change, out _))
+                    {
+                        if (change.Attempted) SaveUIManager.InvalidateCache();
+                        return;
+                    }
+                    preview = change.After.Preview;
+                    UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "restored the missing F5 mark of slot " + slotId);
+                }
+                if (QuickMark.Has(preview.lastSaveDateTime)) SaveDetails.AddLatest(slotId, preview, details);
             }
             catch (Exception e)
             {
                 UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "recording the details of the F5 save failed; the Load Game screen shows it without them: " + e);
             }
+        }
+
+        private static bool MatchesCommit(int slot, SavePreviewData preview, SlotCommit commit)
+        {
+            var expected = commit.ExpectedPreview;
+            if (!commit.Confirmed || commit.Slot != slot || expected == null || expected.slotId != slot) return false;
+            var observed = preview.CloneForSlot(slot);
+            observed.lastSaveDateTime = QuickMark.Apply(observed.lastSaveDateTime);
+            return LegacyIndex.SamePreview(observed, expected);
         }
 
         // The last F5 save of a slot. file is null when that is the slot file, otherwise the name of its history file;
@@ -224,7 +291,7 @@ namespace F5ForceSave
                 if (QuickMark.Has(preview.lastSaveDateTime))
                     return true;
                 legacy = LoadLegacy();
-                if (legacy.Contains(Seconds(preview.lastSaveDateTime)))
+                if (IsQuick(preview.lastSaveDateTime, legacy))
                     return true;
             }
             List<SaveHistoryEntry> history = SaveFiles.LoadHistory(slotId);
@@ -241,7 +308,7 @@ namespace F5ForceSave
                 }
                 if (legacy == null)
                     legacy = LoadLegacy();
-                if (legacy.Contains(Seconds(entry.saveDateTime)))
+                if (IsQuick(entry.saveDateTime, legacy))
                 {
                     file = entry.file;
                     return true;
@@ -252,24 +319,22 @@ namespace F5ForceSave
 
         internal static bool IsQuick(DateTime saved)
         {
-            return QuickMark.Has(saved) || LoadLegacy().Contains(Seconds(saved));
+            return QuickMark.Has(saved) || IsQuick(saved, LoadLegacy());
         }
 
         internal static bool IsQuick(DateTime saved, HashSet<long> legacy)
         {
-            return QuickMark.Has(saved) || (legacy != null && legacy.Contains(Seconds(saved)));
+            return QuickMark.Has(saved) || LegacyExclusions.Classify(saved, legacy) == SaveKind.Quick;
         }
 
         // SaveFiles.ScanAndRegisterOrphans (the repair of the save index, and the Discover button of the Load Game screen)
         // lists the history files of a slot that the save index does not hold (SaveFiles.RestoreHistoryFromDisk) with the
         // time from the file name, in whole seconds, so an F5 save listed there has lost its mark; the record it makes from a
-        // slot file gets whole seconds as well (RebuiltPreviewPatch). Telling the kind of such a save would need reading the
-        // save file (the files capability). Such an entry, neither marked nor in the list of earlier versions, is kept: it
-        // takes no place of either kind, and no trimming deletes it. Loading it puts the mark back if it is an F5 save
-        // (QuickMark.EnsureMarked). The saves of the game never have whole seconds (QuickMark.Avoid).
+        // slot file gets whole seconds as well (RebuiltPreviewPatch). An unclassified entry takes no place of either
+        // kind until it can be verified. The saves of the game never have whole seconds (QuickMark.Avoid).
         internal static bool IsRelisted(DateTime saved, HashSet<long> legacy)
         {
-            return saved.Ticks % TimeSpan.TicksPerSecond == 0 && !IsQuick(saved, legacy);
+            return !QuickMark.Has(saved) && LegacyExclusions.Classify(saved, legacy) == SaveKind.Unclassified;
         }
 
         // LoadGameUI.Bind fills a slot plate with the newest save of the slot (its preview); LoadGameUI.BuildExpanded
@@ -325,22 +390,23 @@ namespace F5ForceSave
             }
         }
 
-        private static long Seconds(DateTime time)
+        private static HashSet<long> ForRetention(List<SaveHistoryEntry> history)
         {
-            return time.Ticks / TimeSpan.TicksPerSecond;
+            var legacy = LoadLegacy();
+            if (legacy is LegacyExclusions.Seconds view)
+            {
+                view.Pending = history;
+                view.RotatingSlot = rotatingSlot ?? -1;
+                view.InFlight = history != null && history.Count > 0 ? history[0] : null;
+            }
+            return legacy;
         }
 
         internal static HashSet<long> LoadLegacy()
         {
-            var marks = new HashSet<long>();
-            string text = SaveFiles.IndexLoad<string>(LegacyKey, "") ?? "";
-            foreach (string part in text.Split(','))
-            {
-                long value;
-                if (long.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
-                    marks.Add(value);
-            }
-            return marks;
+            return LegacyIndex.TryString(LegacyKey, out var raw)
+                ? LegacyExclusions.ParseLegacy(raw)
+                : new LegacyExclusions.Seconds { ReadFailed = true };
         }
     }
 }

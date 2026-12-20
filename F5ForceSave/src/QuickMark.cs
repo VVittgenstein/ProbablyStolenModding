@@ -109,10 +109,10 @@ namespace F5ForceSave
             if (__result == null || !QuickHistory.Handles())
                 return;
             var writing = QuickSave.Writing;
-            __result.lastSaveDateTime = writing != null && PlayerStore.HasInstance &&
-                writing.CommittedFor(PlayerStore.Instance, __result.slotId) && QuickSave.AcceptSlot(writing.RequestedSlot, __result.slotId)
-                ? QuickMark.Apply(__result.lastSaveDateTime)
-                : QuickMark.Avoid(__result.lastSaveDateTime);
+            bool committed = writing != null && PlayerStore.HasInstance &&
+                writing.CommittedFor(PlayerStore.Instance, __result.slotId) && QuickSave.AcceptSlot(writing.RequestedSlot, __result.slotId);
+            __result.lastSaveDateTime = committed ? QuickMark.Apply(__result.lastSaveDateTime) : QuickMark.Avoid(__result.lastSaveDateTime);
+            if (committed) writing.ExpectedPreview = __result.CloneForSlot(__result.slotId);
         }
     }
 

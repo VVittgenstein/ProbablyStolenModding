@@ -10,6 +10,8 @@ namespace F5ForceSave
     {
         private readonly PlayerStore store;
         internal readonly int RequestedSlot;
+        internal SavePreviewData ExpectedPreview;
+        [ThreadStatic] internal static SlotCommit Recording;
         internal int Slot { get; private set; } = -1;
         internal bool Failed;
         internal bool Confirmed { get { return Slot >= 0 && !Failed; } }
@@ -30,6 +32,14 @@ namespace F5ForceSave
         internal bool CommittedFor(PlayerStore instance, int slot)
         {
             return ReferenceEquals(store, instance) && Confirmed && Slot == slot;
+        }
+
+        internal void RecordDetails(SaveDetails.Record details)
+        {
+            var previous = Recording;
+            Recording = this;
+            try { QuickHistory.RecordLatest(Slot, details); }
+            finally { Recording = previous; }
         }
     }
 

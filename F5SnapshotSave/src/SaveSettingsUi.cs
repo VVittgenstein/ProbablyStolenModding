@@ -35,6 +35,14 @@ namespace F5SnapshotSave
             b.End();
             return false;
         }
+
+        private static void Postfix(CustomUIBuilder b, ModConfig config, ConfigEntry entry, bool __runOriginal)
+        {
+            if (!__runOriginal || config?.ModId != F5SnapshotSaveMod.ModId ||
+                entry?.Key != SaveSettings.ExitKey || entry.Section != SaveSettings.Section) return;
+            try { LegacyMigrationUi.AppendRow(b, config); }
+            catch (Exception e) { Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "migration settings row: " + e.GetType().Name); }
+        }
     }
 
     internal sealed class SaveSettingsControls
@@ -43,7 +51,13 @@ namespace F5SnapshotSave
         private static WeakReference<SaveSettingsControls> active;
         private readonly CustomUIWindow window;
         private readonly ModConfig config;
-        private readonly CustomUIElement limit, match, slider, value;
+        private readonly CustomUIElement limit, match, slider, value, action;
+        private static WeakReference<CustomUIElement> pendingAction;
+
+        internal static void RememberAction(CustomUIElement element)
+        {
+            pendingAction = new WeakReference<CustomUIElement>(element);
+        }
         private int custom;
         private bool wasMatched;
         private bool confirmed;
@@ -56,6 +70,8 @@ namespace F5SnapshotSave
             match = window.Get(SaveSettings.MatchKey);
             slider = window.Get(SaveSettings.CountKey);
             value = window.Get("value_" + SaveSettings.CountKey);
+            if (pendingAction != null) pendingAction.TryGetTarget(out action);
+            pendingAction = null;
             custom = ((ConfigEntry<int>)config.Get(SaveSettings.CountKey)).Value;
         }
 
@@ -89,8 +105,17 @@ namespace F5SnapshotSave
             if (active != null && active.TryGetTarget(out view) && view.window.IsAlive) view.Refresh();
         }
 
+        internal static void RefreshAction()
+        {
+            if (active == null || !active.TryGetTarget(out var view) || !view.window.IsAlive ||
+                view.action == null || !view.action.IsAlive || view.action.button == null) return;
+            if (view.action.button.interactable != QuickHistory.Handles())
+                LegacyMigrationUi.RefreshOwner(view.action);
+        }
+
         internal void Refresh()
         {
+            LegacyMigrationUi.RefreshOwner(action);
             bool matched = match.GetBool();
             if (matched && !wasMatched) custom = Mathf.RoundToInt(slider.GetFloat());
             wasMatched = matched;

@@ -139,6 +139,7 @@ namespace F5ForceSave
         internal static void Reset() { Suspend(); ReadyEntry = null; readySlot = -1; }
         internal static void SceneUnloaded(Scene scene)
         {
+            LegacyMigration.SceneLeft(scene.handle);
             QuickLoad.SceneLeft(scene);
             SceneLeft(scene.name);
         }
@@ -176,6 +177,7 @@ namespace F5ForceSave
 
         internal static bool BeforeQuit()
         {
+            LegacyMigration.Shutdown();
             if (RunningOrDetach()) AttemptSave("application quit", null);
             return true;
         }
@@ -184,6 +186,7 @@ namespace F5ForceSave
 
         internal static void EnterMenuBody(string source)
         {
+            LegacyMigration.Shutdown();
             advancing?.EnterBody(source);
         }
 

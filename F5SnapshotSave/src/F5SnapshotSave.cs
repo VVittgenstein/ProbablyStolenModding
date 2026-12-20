@@ -5,7 +5,7 @@ using System.Reflection;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5SnapshotSave")]
-[assembly: System.Reflection.AssemblyVersion("0.9.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.2.0")]
 
 namespace F5SnapshotSave
 {
@@ -17,6 +17,7 @@ namespace F5SnapshotSave
         internal const string LogPrefix = "[F5SnapshotSave] ";
         private static UnityEngine.GameObject host;
         private static F5Listener activeListener;
+        internal static bool ListenerActive { get { return activeListener != null && activeListener.isActiveAndEnabled; } }
 
         public void Init(ModManifest manifest)
         {
@@ -61,6 +62,8 @@ namespace F5SnapshotSave
             try
             {
                 PerfCoordinator.Enable();
+                SaveDetails.ObserveOnEnable();
+                LegacyExclusions.ObserveIndex();
                 ExitSave.Resume();
                 ModHook.OnGameLoadedLate -= ExitSave.Loaded;
                 ModHook.OnGameLoadedLate += ExitSave.Loaded;
@@ -86,7 +89,9 @@ namespace F5SnapshotSave
 
         internal static void CancelInput(F5Listener source)
         {
-            if (ReferenceEquals(activeListener, source)) QuickLoad.Reset();
+            if (!ReferenceEquals(activeListener, source)) return;
+            LegacyMigration.Shutdown();
+            QuickLoad.Reset();
         }
 
         internal static void HostDestroyed(F5Listener source)
@@ -99,6 +104,7 @@ namespace F5SnapshotSave
 
         private static void StopServices()
         {
+            LegacyMigration.Shutdown();
             QuickLoad.Reset();
             try { Coexist.Release(); }
             finally
@@ -133,6 +139,7 @@ namespace F5SnapshotSave
         // this mod cannot run alongside it, the object is renamed and F5ForceSave keeps that work.
         internal static void MarkInactive()
         {
+            LegacyMigration.Shutdown();
             if (host != null)
                 host.name = "F5SnapshotSave (inactive)";
         }
@@ -210,7 +217,11 @@ namespace F5SnapshotSave
 
         private void OnDestroy() { F5SnapshotSaveMod.HostDestroyed(this); }
 
-        private void OnApplicationQuit() { ExitSave.TrySave("application quit"); }
+        private void OnApplicationQuit()
+        {
+            LegacyMigration.Shutdown();
+            ExitSave.TrySave("application quit");
+        }
 
         private void Update()
         {
@@ -218,6 +229,7 @@ namespace F5SnapshotSave
             bool failed = Coexist.Failed;
             Coexist.Poll();
             if (!failed && Coexist.Failed) RemoveOption();
+            if (LegacyMigration.Tick()) return;
             // SuppressHotkeys is true while the game options wait for a key to bind and in the frame that ends the
             // wait, so pressing either key there binds it without saving or loading.
             if (KeyBindHelper.SuppressHotkeys || UnityEngine.Time.unscaledTime < nextAllowedTime || QuickLoad.Pending)
@@ -510,7 +522,7 @@ namespace F5SnapshotSave
                 + (cap.Excluded > 0 ? ", " + cap.Excluded + " waiting customer(s) left out" : ""));
             saved = true;
             mods = outcome.Mods;
-            QuickHistory.RecordLatest(write.Slot, SaveDetails.Make(store, station, cap.Waiting));
+            QuickHistory.RecordCommitted(write, SaveDetails.Make(store, station, cap.Waiting));
             string regenerated = cap.Excluded > 0 ? Text.SavedRegenerated(cap.Excluded) : "";
             if (beforeSleep)
                 return Text.SleepSaved(station.dayCounter, store.storeState, DateTime.Now, regenerated);
@@ -691,51 +703,62 @@ namespace F5SnapshotSave
             bool snapshotPresent = Snapshot.Present();
             if (!Legacy.Present())
             {
+                LegacyMigration.RepairLoaded(store, station.dayCounter);
                 if (snapshotPresent)
                     Snapshot.ClearKeys(store);
                 return;
             }
 
-            Legacy.Loaded legacy = Legacy.Apply(store, entry, station);
-            Legacy.Clear(store);
-            if (legacy == null)
+            Legacy.Loaded legacy = null;
+            DateTime? markedSaveTime = null;
+            bool indexFaulted;
+            try
             {
-                Snapshot.ClearKeys(store);
-                return;
+                legacy = Legacy.Apply(store, entry, station);
+                markedSaveTime = LegacyMigration.RepairLoaded(store, station.dayCounter, out indexFaulted);
             }
-            DateTime? markedSaveTime = MarkLoadedSave(store);
+            finally
+            {
+                Legacy.Clear(store);
+                if (legacy == null) Snapshot.ClearKeys(store);
+            }
+            if (legacy == null)
+                return;
             if (legacy.FrontCounterRestored)
                 batch.Front = true;
 
             Snapshot.Restored exact = null;
             if (snapshotPresent)
             {
-                string reason;
-                if (!Snapshot.BelongsToLoadedSave(store, station, out reason, markedSaveTime))
-                    UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "snapshot not used: " + reason);
-                else
+                try
                 {
-                    // 0.8.0: an exception while reading the snapshot falls back to the F5ForceSave-format queue like a
-                    // snapshot that cannot be rebuilt. Up to 0.7.1 it reached the catch below, which skipped that
-                    // queue, so no waiting customer came back (plan 3.7).
-                    List<string> errors;
-                    try
+                    string reason;
+                    if (!Snapshot.BelongsToLoadedSave(store, station, out reason, markedSaveTime, indexFaulted))
+                        UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "snapshot not used: " + reason);
+                    else
                     {
-                        exact = Snapshot.Read(out errors);
-                    }
-                    catch (Exception e)
-                    {
-                        exact = null;
-                        errors = new List<string> { "reading the snapshot threw: " + e };
-                    }
-                    if (exact == null)
-                    {
-                        UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "the snapshot could not be rebuilt; customers are re-created by identifier: "
-                            + string.Join("; ", errors.GetRange(0, Math.Min(12, errors.Count)).ToArray()));
-                        batch.Notice = Text.FellBack();
+                        // 0.8.0: an exception while reading the snapshot falls back to the F5ForceSave-format queue like a
+                        // snapshot that cannot be rebuilt. Up to 0.7.1 it reached the catch below, which skipped that
+                        // queue, so no waiting customer came back (plan 3.7).
+                        List<string> errors;
+                        try
+                        {
+                            exact = Snapshot.Read(out errors);
+                        }
+                        catch (Exception e)
+                        {
+                            exact = null;
+                            errors = new List<string> { "reading the snapshot threw: " + e };
+                        }
+                        if (exact == null)
+                        {
+                            UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "the snapshot could not be rebuilt; customers are re-created by identifier: "
+                                + string.Join("; ", errors.GetRange(0, Math.Min(12, errors.Count)).ToArray()));
+                            batch.Notice = Text.FellBack();
+                        }
                     }
                 }
-                Snapshot.ClearKeys(store);
+                finally { Snapshot.ClearKeys(store); }
             }
 
             if (legacy.Queue != null && legacy.Queue.Count > 0)
@@ -754,27 +777,6 @@ namespace F5SnapshotSave
             else if (!legacy.QueueStored && store.storeState == PlayerStore.StoreState.OPEN)
                 UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "this F5 save was made while open by F5ForceSave before 1.2.0; the waiting customers were not stored");
         }
-
-        // 0.7.0: the loaded save holds F5 data; its record in the save index gets the mark if it has none (QuickMark).
-        private static DateTime? MarkLoadedSave(PlayerStore store)
-        {
-            try
-            {
-                NewGameData data = NewGameData.Instance;
-                int slot = data != null ? data.saveSlot : store.saveSlotId;
-                string file = data != null ? data.saveFile : null;
-                DateTime? marked;
-                if (QuickMark.EnsureMarkedAndRead(slot, file, out marked))
-                    UnityEngine.Debug.Log(F5SnapshotSaveMod.LogPrefix + "marked the loaded F5 save as an F5 save in the save index: slot " + slot + ", " + (string.IsNullOrEmpty(file) ? "the slot file" : file));
-                if (slot == store.saveSlotId)
-                    return marked;
-            }
-            catch (Exception e)
-            {
-                UnityEngine.Debug.LogWarning(F5SnapshotSaveMod.LogPrefix + "marking the loaded F5 save in the save index failed: " + e);
-            }
-            return null;
-        }
     }
 
     // Every save, F5 or the game's own, first moves the slot file into the history, as the game does. Up to 0.2.0 a
@@ -783,12 +785,12 @@ namespace F5SnapshotSave
     [HarmonyPatch(typeof(SaveFiles), nameof(SaveFiles.RotateIntoHistory))]
     internal static class RotateIntoHistoryPatch
     {
-        private static void Prefix(bool __runOriginal, out QuickHistory.RotationState __state)
+        private static void Prefix(int slotId, bool __runOriginal, out QuickHistory.RotationState __state)
         {
             __state = default;
             if (!__runOriginal) return;
             __state = QuickHistory.SaveRotation();
-            QuickHistory.BeginRotation(QuickSave.InProgress);
+            QuickHistory.BeginSlotRotation(slotId, QuickSave.InProgress);
         }
 
         private static void Finalizer(QuickHistory.RotationState __state)
@@ -887,6 +889,7 @@ namespace F5SnapshotSave
             __state = 0;
             if (!__runOriginal) return;
             __state = ++depth;
+            LegacyMigration.InvalidateRun();
             PerfCoordinator.Refresh();
         }
 

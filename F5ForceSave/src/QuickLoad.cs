@@ -186,6 +186,7 @@ namespace F5ForceSave
         private static int targetSlot = -1, departureScene;
         private static string targetFile;
         private static bool crossing, leftOrigin;
+        internal static bool Crossing { get { return crossing; } }
         private static EmporiumEntry origin;
 
         internal static void Reset()
