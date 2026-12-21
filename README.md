@@ -1,8 +1,8 @@
 # Probably Stolen mods
 
-Seven complete mod build projects for [Probably Stolen](https://store.steampowered.com/app/4348910/Probably_Stolen/). Each project includes its C# source, manifest, build script, and required runtime resources. The build uses assemblies from your installed copy of the game.
+Seven published mod build projects for [Probably Stolen](https://store.steampowered.com/app/4348910/Probably_Stolen/), plus the community [GseSeMenuCompat](GseSeMenuCompat/) compatibility project. Each project includes its C# source, manifest, build script, and required runtime resources. The build uses assemblies from your installed copy of the game.
 
-本仓库包含七个 Mod 的完整构建工程：C# 源码、模组清单、构建脚本和运行所需资源。编译引用本机已安装游戏的程序集。
+本仓库包含七个已发布 Mod 的完整构建工程，以及社区兼容项目 [GseSeMenuCompat](GseSeMenuCompat/)：C# 源码、模组清单、构建脚本和运行所需资源。编译引用本机已安装游戏的程序集。
 
 **94,958 Steam Workshop subscriptions / 创意工坊订阅合计** · 2026-12-14 05:13 UTC
 
@@ -48,15 +48,25 @@ The [open_beta](open_beta/) folder holds a variant of F5SnapshotSave for the gam
 
 [open_beta](open_beta/) 文件夹存放为游戏 open_beta 分支准备的 F5SnapshotSave 变体：不上创意工坊，没有在 open_beta 上实测，不会得到及时的支持，详见其中的 README。
 
+## Community project / 社区项目
+
+[GseSeMenuCompat](GseSeMenuCompat/) v1.1.0 is a standalone compatibility project for Gunsmith Expansion 0.8.10. GSE's `ModificationMenu.Attach` only accepts an exact 1×8 menu, and its built-in `StationEconomyCompat` only handles Station Economy 4.0.5's 1×9 layout. When another mod adds rows or wraps the menu, the “Modify / 改装” entry can disappear. This mod adds a last-priority Harmony postfix that keeps every existing row and puts “改装” at the top of the one-column menu, whether the menu is attached directly to the window or inside a wrapper grid. It requires only Gunsmith Expansion; it does not depend on Station Economy or modify saves or other mods' files.
+
+[GseSeMenuCompat](GseSeMenuCompat/)（v1.1.0）是 Gunsmith Expansion 0.8.10 的独立兼容项目。GSE 的 `ModificationMenu.Attach` 只接受精确的 1×8 菜单，内置的 `StationEconomyCompat` 只处理 Station Economy 4.0.5 的 1×9 布局；其他 mod 追加行或把菜单包进外层容器时，“改装”入口可能消失。本 mod 在 `Attach` 上添加最后执行的 Harmony postfix：保留所有已有行，并在单列菜单顶部加入“改装”，同时支持直接挂在窗口上的菜单和包在外层 Grid 里的菜单。它只需要枪匠本体，不依赖 Station Economy，也不修改存档或其他 mod 的文件。
+
 ## License / 许可证
 
 The [GNU General Public License version 3 only](LICENSE) (`GPL-3.0-only`) applies to the C# source, PowerShell scripts and XML mod manifests authored by VVittgenstein in this repository, including those under `open_beta/`.
 
 This grant excludes code contributed to the two F5 mods through [PR #1](https://github.com/VVittgenstein/ProbablyStolenModding/pull/1). It also excludes artwork, data files, documentation, Workshop page assets, the game and third-party components.
 
+The GseSeMenuCompat project under `GseSeMenuCompat/` is a community contribution and is also provided under GPL-3.0-only; its source file carries an SPDX license identifier.
+
 本仓库中由 VVittgenstein 编写的 C# 源码、PowerShell 脚本及 XML 模组清单（含 `open_beta/` 变体）按 [GNU 通用公共许可证第 3 版](LICENSE)（仅限第 3 版，`GPL-3.0-only`）授权。
 
 授权范围不包括两个 F5 模组中来自 [PR #1](https://github.com/VVittgenstein/ProbablyStolenModding/pull/1) 的代码。美术资源、数据文件、文档、创意工坊页面素材、游戏本体及第三方组件也不在授权范围内。
+
+`GseSeMenuCompat/` 下的社区贡献项目同样按 GPL-3.0-only 提供；其源文件带有 SPDX 许可证标识。
 
 ## Build / 构建
 
@@ -72,9 +82,9 @@ Run from the repository root, replacing the game path with yours:
 pwsh -File ./build-mods.ps1 -GameDir 'E:\SteamLibrary\steamapps\common\Probably Stolen' -OutDir 'C:\Temp\ProbablyStolenMods'
 ```
 
-`OutDir` must be empty. The output contains seven ready-to-install mod folders. The aggregate build leaves the installed game and saves untouched. If `OutDir` is omitted, the script creates a new directory under the system temporary directory and prints its path.
+`OutDir` must be empty. The output contains eight ready-to-install mod folders, including the GseSeMenuCompat community project. The aggregate build leaves the installed game and saves untouched. If `OutDir` is omitted, the script creates a new directory under the system temporary directory and prints its path.
 
-`OutDir` 必须为空目录。输出包含七个可安装的 Mod 文件夹。总构建脚本仅写输出目录；省略 `OutDir` 时，会创建系统临时目录中的新文件夹并打印路径。
+`OutDir` 必须为空目录。输出包含八个可安装的 Mod 文件夹（含社区项目 GseSeMenuCompat）。总构建脚本仅写输出目录；省略 `OutDir` 时，会创建系统临时目录中的新文件夹并打印路径。
 
 To build one mod, use its own script and specify an output directory:
 

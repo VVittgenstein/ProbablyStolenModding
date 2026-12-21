@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds the seven mods into a separate output directory.
+    Builds the eight mod projects into a separate output directory.
 .PARAMETER GameDir
     Probably Stolen installation containing Probably Stolen_Data\Managed.
 .PARAMETER OutDir
@@ -48,7 +48,7 @@ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 # table of its own DLL (Data\f5-snapshot-fields.json), so the Plus schema holds only the other integrations below.
 # CorpPresence is no longer an integration of F5 Quick Save Plus (0.8.0); its generator leaves it out.
 $mods = @('F5ForceSave', 'MentorNoteAutoFile', 'KeptShotgun', 'Moneylending',
-          'GunsmithExpansion', 'GunsmithExpansion2077')
+          'GunsmithExpansion', 'GunsmithExpansion2077', 'GseSeMenuCompat')
 foreach ($mod in $mods) {
     & (Join-Path $PSScriptRoot "$mod\build.ps1") -GameDir $GameDir -OutDir (Join-Path $OutDir $mod)
 }
@@ -57,5 +57,5 @@ if ($VanillaGunExpansionDll) { $integrations += $VanillaGunExpansionDll }
 & (Join-Path $PSScriptRoot 'F5SnapshotSave\build.ps1') -GameDir $GameDir `
     -OutDir (Join-Path $OutDir 'F5SnapshotSave') -IntegrationAssemblies $integrations
 
-Write-Host "All seven mods built: $OutDir"
+Write-Host "All eight mod projects built: $OutDir"
 Write-Host 'To install, close the game and copy the required mod folders into its Mods directory.'

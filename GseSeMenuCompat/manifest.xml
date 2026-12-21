@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Manifest>
+  <ID>gse_se_menu_compat</ID>
+  <Name>枪匠拓展：右键菜单“改装”兼容 / Gunsmith Menu Compat</Name>
+  <Author>lead</Author>
+  <ModVersion>1.1.0</ModVersion>
+  <Description>修复 Gunsmith Expansion (Preview) 0.8.10 的物品右键菜单“改装”入口缺失：GSE 的 ModificationMenu.Attach 只接受精确的 1×8 菜单，内置 StationEconomyCompat 只处理 Station Economy 4.0.5 的 1×9 布局；其他 mod 追加行（例如 Station Economy 4.0.6+）或把菜单包进外层容器时会跳过。本 mod 在 Attach 上添加最后执行的 Harmony postfix：保留所有已有行，并在顶部补上“改装”；支持直接挂在窗口和包在外层 Grid 内的菜单。不依赖 Station Economy，不修改其他 mod 文件或存档。Restores the “Modify” item context-menu entry for Gunsmith Expansion 0.8.10 when other mods add rows or wrap the menu. It preserves every existing row, adds a localized “Modify” row at the top of the one-column menu, and has no Station Economy dependency.</Description>
+  <GameVersions>
+    <Version>1.0.1.5</Version>
+  </GameVersions>
+  <Prerequisites>
+    <Mod>GunsmithExpansion</Mod>
+  </Prerequisites>
+  <Assemblies>
+    <Assembly>GseSeMenuCompat.dll</Assembly>
+  </Assemblies>
+  <Capabilities />
+</Manifest>

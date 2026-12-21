@@ -14,6 +14,9 @@ GunsmithExpansion/build.ps1
 GunsmithExpansion2077/src/
 GunsmithExpansion2077/manifest.xml
 GunsmithExpansion2077/build.ps1
+GseSeMenuCompat/src/
+GseSeMenuCompat/manifest.xml
+GseSeMenuCompat/build.ps1
 KeptShotgun/src/
 KeptShotgun/manifest.xml
 KeptShotgun/build.ps1
