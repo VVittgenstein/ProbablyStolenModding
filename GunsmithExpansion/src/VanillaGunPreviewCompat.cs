@@ -19,7 +19,8 @@ namespace GunsmithExpansion
             if (host.SourceGroup != ModId || !G009UISystems.Active || gun == null || host.ItemId != gun.identifier ||
                 !gun.IsTag("MOD_ID_TAG") || gun.modifiedState.dict["MOD_ID_TAG"].GetString() != ModId) return false;
             var mod = ModLoader.Mods.Find(m => m.Manifest?.ID == ModId);
-            return mod?.Instance != null && mod.IsEnabled && mod.Manifest.ModVersion == "0.7.3";
+            return mod?.Instance != null && mod.IsEnabled &&
+                mod.Manifest.ModVersion != null && mod.Manifest.ModVersion.StartsWith("0.7.", StringComparison.Ordinal);
         }
 
         // Preview retains the original Piece references outside the changed slot.

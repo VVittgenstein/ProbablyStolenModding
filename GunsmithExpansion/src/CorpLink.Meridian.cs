@@ -53,6 +53,9 @@ namespace GunsmithExpansion
         [HarmonyPatch(typeof(Items), "CreateGun", new[] { typeof(ModItemDirectory), typeof(GunDef) })]
         private static class MeridianManufacturerPatch
         {
+            // HarmonyX 2.3 allocates __runOriginal when it emits prefixes.
+            private static void Prefix() { }
+
             private static void Postfix(GunDef __1, GameItem __result, bool __runOriginal)
             {
                 if (!__runOriginal || mergedEntries == null || __result == null || __1 == null ||

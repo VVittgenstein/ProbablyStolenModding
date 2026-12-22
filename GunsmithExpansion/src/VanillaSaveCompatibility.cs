@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 
@@ -46,7 +47,7 @@ namespace GunsmithExpansion
             }
             // Replace only the read of tempLink. Keep the original decoder's
             // objects, node numbers, ownership, and attachment order.
-            code.Insert(index, CodeInstruction.LoadArgument(0).MoveLabelsFrom(code[index]).MoveBlocksFrom(code[index]));
+            code.Insert(index, new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[index]).MoveBlocksFrom(code[index]));
             code[index + 1] = CodeInstruction.Call(typeof(VanillaSaveCompatibility), nameof(Parent));
             return code;
         }
@@ -78,7 +79,7 @@ namespace GunsmithExpansion
                 }
 
                 if (!node.childItemInventoryNode.Exists(VanillaSavedMounts.IsExtra) ||
-                    !G009Data.HostsByItemId.TryGetValue(id, out var host) || !host.IsEcosystem || !host.Moddable) return item;
+                    !G009Data.HostsByItemId.TryGetValue(id, out var host) || !host.Moddable) return item;
                 if (expansion || (host.IsVanillaHost && HasSavedMount(node, savedItems)))
                     VanillaSavedMounts.Restore(item);
                 else
@@ -171,12 +172,12 @@ namespace GunsmithExpansion
         }
     }
 
-    // Mounting.SetUpSlots stores 10..17 in the eight native grids and 18..37
+    // Mounting.SetUpSlots stores 10..17 in the eight native grids and 18..57
     // after the last native slot. Only affected decoded guns need this suffix.
     [HarmonyPatch(typeof(GridPixelElement), "get_children")]
     internal static class VanillaSavedMounts
     {
-        private const int First = 18, Count = 20;
+        private const int First = 18, Count = 40;
         private static ConditionalWeakTable<GridPixelElement, GameSlotInventory[]> saved;
 
         internal static bool IsExtra(int index) => index >= First && index < First + Count;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using HarmonyLib;
 
 namespace GunsmithExpansion
@@ -39,6 +40,7 @@ namespace GunsmithExpansion
 
         // Set while a seller's stock goes on the counter.
         private static Stock current;
+        private static readonly HashSet<GameItem> placed = new HashSet<GameItem>();
 
         internal static void OnLowerLevel(StoreClient client)
         {
@@ -75,7 +77,11 @@ namespace GunsmithExpansion
             {
                 stock.UsedCasingId = null;
                 current = stock;
-            }, () => current = null))
+            }, () =>
+            {
+                current = null;
+                placed.Clear();
+            }))
                 return;
             if (kind != null)
             {
@@ -109,12 +115,23 @@ namespace GunsmithExpansion
             return gun;
         }
 
-        // Keep the native seller's two casing rolls. Select the matching component
-        // only after a replacement gun actually reached the counter.
-        internal static void RecordPlacedGun(GameItem gun)
+        // A seller may put several guns on the counter. Check the actual
+        // inventory after all prefixes, including a possible swap back.
+        internal static void RecordPlacedGun(GameItem gun, bool replacement)
         {
-            if (current == null || gun?.parentInventory == null || !gun.IsTag("GUN_CALIBER_TAG"))
+            if (current == null || gun?.parentInventory == null || !gun.IsGameItemType("FIREARM") ||
+                GeneralHelper.IsItemOwned(gun)) return;
+            var shop = EmporiumEntry.Instance;
+            if (shop == null) return;
+            if (gun.parentInventory != shop.frontInvinvElement && gun.parentInventory != shop.backInvinvElement)
+            {
+                var seller = PlayerStore.Instance?.currentClientInstance?.GetClientBlueprint();
+                if (seller == null || !StockPageHelper.GetHeldItems(seller).Contains(gun)) return;
+            }
+            if (!placed.Add(gun))
                 return;
+            Stolen.MaybeFile(gun, Stolen.ScavengerPercent);
+            if (!replacement || !gun.IsTag("GUN_CALIBER_TAG")) return;
             string id = Reloader.UsedCasingId(gun.GetTagReadonly("GUN_CALIBER_TAG").GetInt());
             if (id != null && DirectoryMaster.Has<GameItem>(id))
                 current.UsedCasingId = id;
@@ -184,16 +201,34 @@ namespace GunsmithExpansion
     [HarmonyPatch(typeof(PlayerStore), "TryAddDirectSellingItemToTable", new[] { typeof(GameItem), typeof(bool), typeof(bool), typeof(bool), typeof(int) })]
     internal static class GunSellerStockPatch
     {
+        // The bundled Harmony and BepInEx 5.4.11 both report 2.4.2.0.
+        // Read the product from the bound assembly. HarmonyX added __args in 2.9.
+        internal static bool HasArgumentArray
+        {
+            get
+            {
+                var assembly = typeof(Harmony).Assembly;
+                string product = assembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product;
+                Version version = assembly.GetName().Version;
+                return product == "Harmony" ? version >= new Version(2, 0) : version >= new Version(2, 9);
+            }
+        }
+
+        private static bool Prepare() => HasArgumentArray;
+
+        internal static GameItem[] Swap(ref GameItem gameItem)
+        {
+            GameItem gun = GunSellers.Instead(gameItem);
+            if (gun == null) return null;
+            var pair = new[] { gameItem, gun };
+            gameItem = gun;
+            return pair;
+        }
+
         private static void Prefix(ref GameItem gameItem, ref bool isOwend, ref bool isStolen, ref bool ignorePerk, ref int forcedHeat, object[] __args, out GameItem[] __state)
         {
             if (GunsmithMod.VanillaReplaceOnlyMode) { __state = default; return; }
-            __state = null;
-            GameItem gun = GunSellers.Instead(gameItem);
-            if (gun != null)
-            {
-                __state = new[] { gameItem, gun };
-                gameItem = gun;
-            }
+            __state = Swap(ref gameItem);
             __args[0] = gameItem;
             __args[1] = isOwend;
             __args[2] = isStolen;
@@ -203,16 +238,31 @@ namespace GunsmithExpansion
 
         // Whichever of the two the game's method was given in the end, the one that is on no counter is destroyed; when another patch gave the method the game's gun,
         // that gun stays and this mod's gun goes.
-        private static void Finalizer(GameItem gameItem, GameItem[] __state)
+        private static void Finalizer(GameItem gameItem, GameItem[] __state) => Finish(gameItem, __state);
+
+        internal static void Finish(GameItem gameItem, GameItem[] pair)
         {
             if (GunsmithMod.VanillaReplaceOnlyMode) return;
-            if (__state == null)
-                return;
-            if (!ReferenceEquals(gameItem, __state[1]))
-                GunsmithMod.Log("gun seller: the counter was offered " + (gameItem != null ? gameItem.identifier : "nothing") + " in place of " + __state[1].identifier);
-            GunSellers.RecordPlacedGun(__state[1]);
-            GunSellers.DestroyIfLoose(__state[0]);
-            GunSellers.DestroyIfLoose(__state[1]);
+            if (pair == null || gameItem != pair[0] && gameItem != pair[1])
+                GunSellers.RecordPlacedGun(gameItem, false);
+            if (pair == null) return;
+            GunSellers.RecordPlacedGun(pair[0], false);
+            GunSellers.RecordPlacedGun(pair[1], true);
+            GunSellers.DestroyIfLoose(pair[0]);
+            GunSellers.DestroyIfLoose(pair[1]);
         }
+    }
+
+    [HarmonyPatch(typeof(PlayerStore), "TryAddDirectSellingItemToTable", new[] { typeof(GameItem), typeof(bool), typeof(bool), typeof(bool), typeof(int) })]
+    internal static class GunSellerLegacyStockPatch
+    {
+        private static bool Prepare() => !GunSellerStockPatch.HasArgumentArray;
+
+        private static void Prefix(ref GameItem gameItem, out GameItem[] __state)
+        {
+            __state = GunsmithMod.VanillaReplaceOnlyMode ? null : GunSellerStockPatch.Swap(ref gameItem);
+        }
+
+        private static void Finalizer(GameItem gameItem, GameItem[] __state) => GunSellerStockPatch.Finish(gameItem, __state);
     }
 }

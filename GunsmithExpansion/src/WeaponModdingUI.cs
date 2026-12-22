@@ -11,6 +11,7 @@ using Part = GunsmithExpansion.G009Data.AccessoryDef;
 using Slot = GunsmithExpansion.G009Data.SlotNodeDef;
 using Tray = GunsmithExpansion.G009Data.TrayDef;
 using Obj = UnityEngine.Object;
+using Move = GunsmithExpansion.Mounting.Move;
 
 namespace GunsmithExpansion
 {
@@ -32,55 +33,111 @@ namespace GunsmithExpansion
             if (modify != null && modify.handler != null) modify.handler.gameObject.SetActive(false);
         }
 
+        private static RichTextElement FindModify(PixelElement element)
+        {
+            if (element is RichTextElement line && line.handler != null && line.handler.gameObject != null &&
+                line.handler.gameObject.name == "nodeButtonModify") return line;
+            if (element is GridPixelElement nested)
+                for (int y = 0; y < nested.gridHeight; ++y)
+                    for (int x = 0; x < nested.gridWidth; ++x)
+                    {
+                        var found = FindModify(nested.GetElement(x, y));
+                        if (found != null) return found;
+                    }
+            return null;
+        }
+
         private static void Attach(ItemContextHandler handler, PixelWindow window, ref GridPixelElement buttons)
         {
-            if (!Active || window == null || buttons == null || buttons == grid || buttons.gridWidth != 1 ||
-                buttons.gridHeight != 8 || window.childElement != buttons) return;
-            var rows = new PixelElement[8];
-            for (int i = 0; i < rows.Length; ++i)
+            if (!Active || window == null || buttons == null || buttons.gridWidth != 1 || buttons.gridHeight < 8) return;
+            GridPixelElement outer = null;
+            if (window.childElement != buttons)
+            {
+                outer = window.childElement as GridPixelElement;
+                if (outer == null || outer.gridWidth != 1 || outer.gridHeight < 1 || outer.GetElement(0, 0) != buttons) return;
+            }
+            if (buttons == grid && owner == handler && modify != null && FindModify(buttons) == modify) return;
+            var existing = FindModify(buttons);
+            if (existing != null)
+            {
+                owner = handler;
+                grid = buttons;
+                modify = existing;
+                Reset();
+                return;
+            }
+            if (outer != null)
+                for (int i = 1; i < outer.gridHeight; ++i)
+                    if (FindModify(outer.GetElement(0, i)) != null) return;
+
+            int n = buttons.gridHeight;
+            var rows = new PixelElement[n];
+            bool populated = false;
+            for (int i = 0; i < n; ++i)
             {
                 rows[i] = buttons.GetElement(0, i);
-                if (!(rows[i] is RichTextElement)) return;
+                if (rows[i] != null) populated = true;
             }
-            var replacement = new GridPixelElement(1, 9, false);
-            var extra = new RichTextElement(false, -1, -1, true);
-            extra.handler.gameObject.name = "nodeButtonModify";
-            extra.SetText(G009Texts.UI("modding", "改装", "Modify"));
-            extra.handler.gameObject.SetActive(false);
+            if (!populated) return;
             var original = buttons;
+            var minimum = ModReflect.Get<ValueTuple<int, int>[]>(original, "childMinimumSize");
+            var savedMinimum = (ValueTuple<int, int>[])minimum.Clone();
+            var replacement = new GridPixelElement(1, n + 1, original.isCentered);
+            var extra = new RichTextElement(false, -1, -1, true);
             try
             {
-                if (!window.Detach(original)) throw new InvalidOperationException("Menu detach failed");
-                for (int i = 0; i < rows.Length; ++i)
+                replacement.justifyWidth = original.justifyWidth;
+                replacement.searchUsingPriority = original.searchUsingPriority;
+                ModReflect.Set(replacement, "_xSpacing", ModReflect.Get<int>(original, "_xSpacing"));
+                ModReflect.Set(replacement, "_ySpacing", ModReflect.Get<int>(original, "_ySpacing"));
+                extra.handler.gameObject.name = "nodeButtonModify";
+                extra.SetText(G009Texts.UI("modding", "改装", "Modify"));
+                extra.handler.gameObject.SetActive(false);
+                if (!(outer == null ? window.Detach(original) : outer.Detach(original)))
+                    throw new InvalidOperationException("Menu detach failed");
+                for (int i = 0; i < n; ++i)
                 {
-                    if (!original.Detach(rows[i]) || !replacement.Attach(rows[i]) ||
-                        (i == 0 && !replacement.Attach(extra)))
-                        throw new InvalidOperationException("Menu row attachment failed");
+                    if (rows[i] == null) continue;
+                    if (!original.Detach(rows[i]) || !replacement.AttachPos(rows[i], 0, i))
+                        throw new InvalidOperationException("Menu row " + i);
                 }
-                if (!window.Attach(replacement)) throw new InvalidOperationException("Menu attachment failed");
+                if (!replacement.AttachPos(extra, 0, n)) throw new InvalidOperationException("Modify row");
+                // AttachPos initializes each occupied cell to (0, 0).
+                Array.Copy(savedMinimum, ModReflect.Get<ValueTuple<int, int>[]>(replacement, "childMinimumSize"), n);
+                if (!(outer == null ? window.Attach(replacement) : outer.AttachPos(replacement, 0, 0)))
+                    throw new InvalidOperationException("Menu attachment failed");
                 foreach (var t in replacement.handler.GetComponentsInChildren<Transform>(true))
                     t.gameObject.tag = "ContextMenuNode";
                 replacement.Validate();
+                outer?.Validate();
                 window.Validate();
-                owner = handler;
-                buttons = grid = replacement;
-                modify = extra;
-                Reset();
-                Obj.Destroy(original.handler.gameObject);
             }
             catch (Exception ex)
             {
-                if (window.childElement == replacement) window.Detach(replacement);
-                for (int i = 0; i < rows.Length; ++i)
+                if (outer != null && outer.GetElement(0, 0) == replacement) outer.Detach(replacement);
+                else if (window.childElement == replacement) window.Detach(replacement);
+                for (int i = 0; i < n; ++i)
                 {
-                    if (original.GetElement(0, i) == rows[i]) continue;
-                    replacement.Detach(rows[i]);
+                    if (rows[i] == null || original.GetElement(0, i) == rows[i]) continue;
+                    if (replacement.GetElement(0, i) == rows[i]) replacement.Detach(rows[i]);
                     original.AttachPos(rows[i], 0, i);
                 }
-                if (window.childElement != original) window.Attach(original);
+                Array.Copy(savedMinimum, minimum, n);
+                if (outer != null && outer.GetElement(0, 0) == null) outer.AttachPos(original, 0, 0);
+                else if (outer == null && window.childElement == null) window.Attach(original);
+                original.Validate();
+                outer?.Validate();
+                window.Validate();
+                Obj.Destroy(extra.handler.gameObject);
                 Obj.Destroy(replacement.handler.gameObject);
                 GunsmithMod.Warn("Context menu: " + ex.Message);
+                return;
             }
+            owner = handler;
+            buttons = grid = replacement;
+            modify = extra;
+            Reset();
+            Obj.Destroy(original.handler.gameObject);
         }
 
         [HarmonyPatch(typeof(ItemContextHandler), "OnEventInit")]
@@ -102,12 +159,22 @@ namespace GunsmithExpansion
             {
                 if (!Active) return;
                 Attach(__instance, ___contextWindow, ref ___contextButtons);
-                if (owner != __instance || grid != ___contextButtons || modify == null) return;
-                Reset();
-                if (___currentInventory != null || !WeaponModdingUI.CanOpen(___currentItem)) return;
-                // The native open and unload actions both operate on the old flat inventory.
-                ___canOpen = false;
-                ___canUnload = false;
+                bool attached = owner == __instance && grid == ___contextButtons && modify != null &&
+                    FindModify(___contextButtons) == modify;
+                if (attached) Reset();
+                if (___currentInventory != null) return;
+                bool known = G009Data.TryGetHost(___currentItem?.identifier, out var rawHost);
+                if (known && rawHost.IsFirearm && (!rawHost.Moddable || !WeaponModdingUI.IsModdable(___currentItem)))
+                {
+                    ___canOpen = false;
+                    ___canUnload = false;
+                    return;
+                }
+                bool managed = known && rawHost.Moddable && WeaponNativeWindowUI.ShouldManage(___currentItem);
+                if (managed || known && rawHost.IsEcosystem) ___canUnload = false;
+                if (!WeaponModdingUI.CanOpen(___currentItem)) return;
+                if (known && !managed) ___canOpen = false;
+                if (!attached) return;
                 selected = ___currentItem;
                 location = selected.parentInventory;
                 modify.handler.gameObject.SetActive(true);
@@ -140,15 +207,35 @@ namespace GunsmithExpansion
         [HarmonyPatch(typeof(ItemContextHandler), "EqualizeButtonWidths")]
         private static class WidthPatch
         {
-            private static void Postfix(ItemContextHandler __instance, RichTextElement ___buttonOpen)
+            private static void CollectActive(PixelElement element, List<RichTextElement> lines)
             {
-                if (!Active || owner != __instance || selected == null) return;
-                int width = Math.Max(___buttonOpen.widthPixels, modify.widthPixels);
-                for (int row = 0; row < grid.gridHeight; row++)
+                if (element is RichTextElement line && line.handler != null && line.handler.gameObject.activeSelf)
+                    lines.Add(line);
+                else if (element is GridPixelElement nested)
+                    for (int y = 0; y < nested.gridHeight; ++y)
+                        for (int x = 0; x < nested.gridWidth; ++x)
+                            CollectActive(nested.GetElement(x, y), lines);
+            }
+
+            private static void Postfix(ItemContextHandler __instance, RichTextElement ___buttonOpen, PixelWindow ___contextWindow)
+            {
+                if (!Active || owner != __instance || selected == null || grid == null) return;
+                var outer = ___contextWindow?.childElement as GridPixelElement;
+                var lines = new List<RichTextElement>();
+                CollectActive(grid, lines);
+                if (outer != null && outer != grid && outer.gridWidth == 1 && outer.gridHeight > 1 &&
+                    outer.GetElement(0, 0) == grid)
                 {
-                    var line = grid.GetElement(0, row) as RichTextElement;
-                    if (line != null && line.handler.gameObject.activeSelf) line.SetFixedSize(width, -1);
+                    for (int i = 1; i < outer.gridHeight; ++i) CollectActive(outer.GetElement(0, i), lines);
                 }
+                else outer = null;
+                foreach (var line in lines) line.SetFixedSize(-1, -1);
+                int width = 0;
+                foreach (var line in lines) width = Math.Max(width, line.widthPixels);
+                foreach (var line in lines) line.SetFixedSize(width, -1);
+                grid.Validate();
+                outer?.Validate();
+                ___contextWindow?.Validate();
             }
         }
 
@@ -173,7 +260,11 @@ namespace GunsmithExpansion
         {
             private static bool Prefix(GameItem newItem)
             {
-                return !Active || !WeaponModdingUI.IsModdable(newItem);
+                if (!Active) return true;
+                if (G009Data.TryGetHost(newItem?.identifier, out var h) && h.IsFirearm &&
+                    (!h.Moddable || !WeaponModdingUI.IsModdable(newItem))) return false;
+                if (WeaponNativeWindowUI.ShouldManage(newItem)) WeaponNativeWindowUI.PrepareForOpen(newItem);
+                return true;
             }
         }
     }
@@ -196,6 +287,7 @@ namespace GunsmithExpansion
             "MOD_BASE_RECOIL_TAG", "MOD_BASE_ERGONOMICS_TAG", "MOD_BASE_ACCURACY_TAG"
         };
         private static WeaponModdingUI live;
+        internal static bool IsOpen => live != null;
         private static int escapeFrame = -1;
 
         private GameItem gun;
@@ -210,6 +302,15 @@ namespace GunsmithExpansion
         private int scale;
         private Vector2 bodyOrigin;
         private RectTransform layerRoot;
+        private GameObject hostCanvasObject;
+        private Canvas hostCanvas;
+        private int targetSortingOrder = 950;
+        private TooltipManager tipManager;
+        private GameObject tipObject;
+        private Canvas tipCanvas;
+        private bool addedTipCanvas, previousTipOverride;
+        private int previousTipOrder, previousTipLayer;
+        private bool released;
         private Sprite gridTile;
         private readonly InventorySprites sprites = new InventorySprites();
         private readonly Dictionary<string, int> cellPositions = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -234,7 +335,7 @@ namespace GunsmithExpansion
             internal Slot Slot;
             internal Tray Tray;
             internal Piece Installed;
-            internal int Order, Depth, X, Y, TrayHeight;
+            internal int Order, Depth, X, Y, TrayHeight, TrayTop;
             internal Vector2 Pin;
             internal string Group;
             internal Image Border;
@@ -266,25 +367,64 @@ namespace GunsmithExpansion
                 (GeneralHelper.IsItemEffectivelyOwned(item) || ServiceTarget(item) || item.IsTag(LincolnItems.QuestLoanTag));
         }
 
+        private static int ComputeTopOverlayOrder()
+        {
+            int order = 950;
+            // Called before creating our own root.
+            foreach (var c in Obj.FindObjectsOfType<Canvas>())
+                if (c != null && c.isActiveAndEnabled && c.isRootCanvas &&
+                    c.renderMode == RenderMode.ScreenSpaceOverlay && c.sortingOrder >= order && c.sortingOrder < 20000)
+                    order = Math.Max(order, c.sortingOrder + 10);
+            return order;
+        }
+
         internal static void Open(GameItem item)
         {
-            if (!CanOpen(item) || CustomUIManager.Instance == null || OverlayHandler.current == null) return;
+            if (!CanOpen(item) || OverlayHandler.current == null) return;
             Close();
-            var layer = CustomUIManager.Instance.GetLayerRoot(CustomUIManager.LAYER_OVERLAY);
-            if (layer == null) return;
-            var root = Rect(layer, "WeaponModdingUI", 0, 0, 0, 0);
-            Stretch(root);
+            GameObject canvasGo = null;
             try
             {
+                int targetOrder = ComputeTopOverlayOrder();
+                canvasGo = new GameObject("WeaponModdingOverlayCanvas", typeof(RectTransform));
+                int layer = LayerMask.NameToLayer("UI");
+                canvasGo.layer = layer < 0 ? 5 : layer;
+                var canvas = canvasGo.AddComponent<Canvas>();
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                canvas.overrideSorting = true;
+                canvas.sortingOrder = targetOrder;
+                var scaler = canvasGo.AddComponent<CanvasScaler>();
+                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                scaler.referenceResolution = new Vector2(1920f, 1080f);
+                scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+                canvasGo.AddComponent<GraphicRaycaster>();
+                var root = Rect(canvas.transform, "WeaponModdingUI", 0, 0, 0, 0);
+                Stretch(root);
                 live = root.gameObject.AddComponent<WeaponModdingUI>();
+                live.hostCanvasObject = canvasGo;
+                live.hostCanvas = canvas;
+                live.targetSortingOrder = targetOrder;
                 live.Begin(item, root);
             }
             catch (Exception error)
             {
+                if (live != null) Close();
+                else if (canvasGo != null)
+                {
+                    canvasGo.SetActive(false);
+                    Destroy(canvasGo);
+                }
                 GunsmithMod.Warn("Weapon window: " + error);
-                Close();
-                if (root != null) Destroy(root.gameObject);
             }
+        }
+
+        internal static void NotifyExternalGunChanged(GameItem changedGun)
+        {
+            var view = live;
+            if (view == null || view.gun != changedGun || view.editing) return;
+            if (!CanOpen(changedGun)) { Close(); return; }
+            if (view.popup != null) view.ClosePopup();
+            view.Rebuild();
         }
 
         private void Begin(GameItem item, RectTransform root)
@@ -307,10 +447,13 @@ namespace GunsmithExpansion
             blocker = OverlayHandler.current;
             var shade = root.gameObject.AddComponent<Image>();
             shade.color = new Color(.035f, .045f, .074f, .84f);
+            shade.raycastTarget = true;
+            // An unbound render node terminates native item picking below the UGUI controls.
+            root.gameObject.AddComponent<TreeNodeRender>();
             screen = Rect(root, "Workmat", 0, 0, 1920, 1080);
             screen.anchorMin = screen.anchorMax = screen.pivot = new Vector2(.5f, .5f);
             layerRoot = root;
-            FitCanvas();
+            EnforceOverlayCanvas();
             gridTile = RenderHandler.TryLoadFromAtlas("Window/background", "grid_tan");
             for (int x = 0; x <= 1920; x += 32)
                 Paint(screen, "Grid", x, 0, 1, 1080, new Color(.42f, .48f, .56f, .13f));
@@ -333,11 +476,129 @@ namespace GunsmithExpansion
             if (size.x > 0 && size.y > 0) screen.localScale = Vector3.one * Mathf.Min(size.x / 1920f, size.y / 1080f);
         }
 
+        private void RestoreTooltip()
+        {
+            if (tipCanvas != null)
+            {
+                if (addedTipCanvas)
+                {
+                    tipCanvas.overrideSorting = false;
+                    Destroy(tipCanvas);
+                    if (tipManager != null && tipObject != null &&
+                        ModReflect.Get<GameObject>(tipManager, "tooltipGameobject") == tipObject)
+                    {
+                        var parent = tipObject.transform.parent;
+                        ModReflect.Set(tipManager, "tooltipCanvas", parent != null ? parent.GetComponentInParent<Canvas>() : null);
+                    }
+                }
+                else
+                {
+                    tipCanvas.sortingLayerID = previousTipLayer;
+                    tipCanvas.sortingOrder = previousTipOrder;
+                    tipCanvas.overrideSorting = previousTipOverride;
+                }
+            }
+            tipManager = null;
+            tipObject = null;
+            tipCanvas = null;
+            addedTipCanvas = false;
+        }
+
+        private void RaiseTooltip()
+        {
+            var tm = ModReflect.GetStatic<TooltipManager>(typeof(TooltipManager), "_instance");
+            var tipGo = tm != null ? ModReflect.Get<GameObject>(tm, "tooltipGameobject") : null;
+            if (tm != tipManager || tipGo != tipObject || tipCanvas == null)
+            {
+                RestoreTooltip();
+                if (tipGo == null) return;
+                tipManager = tm;
+                tipObject = tipGo;
+                tipCanvas = tipGo.GetComponent<Canvas>();
+                addedTipCanvas = tipCanvas == null;
+                if (addedTipCanvas) tipCanvas = tipGo.AddComponent<Canvas>();
+                else
+                {
+                    previousTipOverride = tipCanvas.overrideSorting;
+                    previousTipOrder = tipCanvas.sortingOrder;
+                    previousTipLayer = tipCanvas.sortingLayerID;
+                }
+            }
+            if (!tipCanvas.overrideSorting) tipCanvas.overrideSorting = true;
+            if (tipCanvas.sortingLayerID != hostCanvas.sortingLayerID) tipCanvas.sortingLayerID = hostCanvas.sortingLayerID;
+            if (tipCanvas.sortingOrder != hostCanvas.sortingOrder + 20) tipCanvas.sortingOrder = hostCanvas.sortingOrder + 20;
+        }
+
+        private void EnforceOverlayCanvas()
+        {
+            if (hostCanvas == null) return;
+            var dockCanvas = LetterboxManager.DockCanvas;
+            var dockCamera = dockCanvas != null ? dockCanvas.worldCamera : null;
+            if (dockCamera == null)
+            {
+                if (hostCanvas.renderMode != RenderMode.ScreenSpaceOverlay) hostCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                if (hostCanvas.worldCamera != null) hostCanvas.worldCamera = null;
+                if (hostCanvas.sortingLayerID != 0) hostCanvas.sortingLayerID = 0;
+                if (hostCanvas.sortingOrder != targetSortingOrder) hostCanvas.sortingOrder = targetSortingOrder;
+            }
+            else
+            {
+                if (hostCanvas.renderMode != RenderMode.ScreenSpaceCamera) hostCanvas.renderMode = RenderMode.ScreenSpaceCamera;
+                if (hostCanvas.worldCamera != dockCamera) hostCanvas.worldCamera = dockCamera;
+                if (hostCanvas.planeDistance != dockCanvas.planeDistance) hostCanvas.planeDistance = dockCanvas.planeDistance;
+                if (hostCanvas.sortingLayerID != dockCanvas.sortingLayerID) hostCanvas.sortingLayerID = dockCanvas.sortingLayerID;
+                int order = Math.Max(dockCanvas.sortingOrder + 150, 50);
+                if (hostCanvas.sortingOrder != order) hostCanvas.sortingOrder = order;
+            }
+            if (!hostCanvas.overrideSorting) hostCanvas.overrideSorting = true;
+            RaiseTooltip();
+            FitCanvas();
+        }
+
+        [HarmonyPatch(typeof(LetterboxManager), "ConvertCanvases")]
+        private static class ConvertCanvasesPatch
+        {
+            private static void Postfix(List<Canvas> ___convertedCanvases)
+            {
+                if (live == null || live.hostCanvas == null) return;
+                ___convertedCanvases?.RemoveAll(c => c == null || c == live.hostCanvas);
+                live.EnforceOverlayCanvas();
+            }
+        }
+
+        [HarmonyPatch(typeof(TooltipManager), "EnsureTooltipLayer")]
+        private static class TooltipLayerPatch
+        {
+            private static void Postfix()
+            {
+                if (live != null) live.EnforceOverlayCanvas();
+            }
+        }
+
+        [HarmonyPatch(typeof(StoreUIManager), "TryTrashHoveredItem")]
+        private static class TrashInputPatch
+        {
+            private static bool Prefix() => !(Active && IsOpen);
+        }
+
+        [HarmonyPatch(typeof(ItemPinHelper), "HandleInput")]
+        private static class PinInputPatch
+        {
+            private static bool Prefix() => !(Active && IsOpen);
+        }
+
+        // LetterboxManager converts root canvases in Update, before this frame is drawn.
+        private void LateUpdate()
+        {
+            if (live == this) EnforceOverlayCanvas();
+        }
+
         private void OnRectTransformDimensionsChange() { FitCanvas(); }
 
         private void Update()
         {
             if (live != this) return;
+            EnforceOverlayCanvas();
             if (!CanOpen(gun)) { Close(); return; }
             if (KeyBindHelper.GetBackDown()) Back();
             if (live != this) return;
@@ -406,29 +667,41 @@ namespace GunsmithExpansion
         {
             var view = live;
             live = null;
-            if (view == null) return;
-            view.Release();
-            view.gameObject.SetActive(false);
-            Destroy(view.gameObject);
+            if (view != null) view.Release();
         }
 
         private void Release()
         {
+            if (released) return;
+            released = true;
             if (live == this) live = null;
             var previous = blocker;
             blocker = null;
-            if (previous != null) previous.UnblockMouse();
-            sprites.Clear();
-            if (composite != null) Destroy(composite);
-            composite = null;
-
+            var canvasGo = hostCanvasObject;
+            hostCanvasObject = null;
+            hostCanvas = null;
+            try
+            {
+                if (previous != null) previous.UnblockMouse();
+                sprites.Clear();
+                if (composite != null) Destroy(composite);
+                composite = null;
+            }
+            finally
+            {
+                try { RestoreTooltip(); }
+                finally
+                {
+                    if (canvasGo != null)
+                    {
+                        canvasGo.SetActive(false);
+                        Destroy(canvasGo);
+                    }
+                }
+            }
         }
 
-        private void OnDisable()
-        {
-            if (live == this) Destroy(gameObject);
-            Release();
-        }
+        private void OnDisable() { Release(); }
         private void OnDestroy() { Release(); }
 
         private static Color Hex(int rgb)
@@ -632,8 +905,16 @@ namespace GunsmithExpansion
             }
         }
 
-        private static string SlotTitle(Slot slot)
+        private static string SlotTitle(Slot slot) => GetLocalizedSlotTitle(slot);
+
+        internal static string GetLocalizedSlotTitle(Slot slot)
         {
+            if (slot.Role == "custom" || (slot.ParentUid == null &&
+                slot.SlotUid?.StartsWith("custom:", StringComparison.Ordinal) == true))
+            {
+                string index = slot.SlotUid.Substring("custom:".Length);
+                return Label("Custom ", "Слот ", "Empl. ", "Ranura ", "自由枠 ", "自由挂点 ") + index;
+            }
             string name = slot.SlotLabelZh ?? "";
             if (slot.IsInternal)
             {
@@ -736,8 +1017,9 @@ namespace GunsmithExpansion
                     pending.Add(new Piece { Item = pair.Value, Def = part, Uid = pair.Key });
                 }
             }
-            for (int i = 0; i < host.RootSlots.Length; i++)
-                ReadBranch(host.RootSlots[i], i, 1, pending);
+            var roots = Fittings.GetRootSlots(host);
+            for (int i = 0; i < roots.Length; i++)
+                ReadBranch(roots[i], i, 1, pending);
             invalidLayout |= pending.Count != 0;
             nodes.Sort((a, b) =>
             {
@@ -767,14 +1049,13 @@ namespace GunsmithExpansion
             loadout.Add(piece);
             node.Installed = piece;
             Slot[] children;
-            if (host.ChildSlotsByMount.TryGetValue(uid + "|" + piece.Def.Code, out children))
+            if (Fittings.TryGetChildSlots(host, uid + "|" + piece.Def.Code, out children))
                 foreach (var child in children) ReadBranch(child, order, depth + 1, pending);
         }
 
-        private static bool Accessible(GameInventory inv)
-        {
-            return inv != null && !inv.IsRemoveLocked() && !inv.IsInsertLocked();
-        }
+        private static bool CanScanInventory(GameInventory inv) => inv != null && !inv.IsRemoveLocked();
+
+        internal static bool IsQuestLockedItem(GameItem item) => IsQuestItemLocked(item);
 
         private static bool Free(GameItem item)
         {
@@ -783,24 +1064,69 @@ namespace GunsmithExpansion
                 !IsQuestItemLocked(item) && item.MayRemove() && !item.IsInsideContainerPlacedForSelling();
         }
 
+        internal static bool IsStealUiEquippedContainer(GameItem item)
+        {
+            return item != null && !GeneralHelper.IsItemLocked(item) &&
+                item.parentInventory is GameSlotInventory slot && slot.childItem == item &&
+                ModReflect.Get<bool>(slot, "stealUI");
+        }
+
+        internal static bool CanEnterContainer(GameItem item, GameItem gun, GameItem excludedContainer)
+        {
+            return item != null && item != gun && item != excludedContainer &&
+                !item.IsGameItemType("FIREARM") && !item.IsTag("GUN_FRAME_TAG") &&
+                !GeneralHelper.IsDisplayOnly(item) && GeneralHelper.IsItemEffectivelyOwned(item) &&
+                !GeneralHelper.IsItemLocked(item) && !item.IsInsideContainerPlacedForSelling() &&
+                (item.contentWindow == null || !item.contentWindow.isLocked || IsStealUiEquippedContainer(item));
+        }
+
+        internal static void CollectContainerInventories(GameItem container, List<GameInventory> output)
+        {
+            if (LincolnItems.IsDeliveryCase(container)) output.Add(LincolnItems.GetCaseInventory(container));
+            bool equipped = IsStealUiEquippedContainer(container);
+            if (!equipped && container.contentWindow == null && !container.IsTag("CONTAINER_TAG") &&
+                !container.IsGameItemType("STORAGE") && !container.IsTag("SYSTEM_TAG") && !Cabinets.IsCabinet(container)) return;
+            output.AddRange(GraphUtils.FindChildrenType<GameInventory>(container));
+            var roots = new List<GraphNodeStorage>();
+            void CollectStorage(GraphNodeStorage node)
+            {
+                if (node is GameInventory inventory) output.Add(inventory);
+                else if (node != null) output.AddRange(GraphUtils.FindChildrenType<GameInventory>(node));
+            }
+            var tabsList = new List<MachineryTabs>();
+            void CollectTabs(TreeNodeRender handler)
+            {
+                if (handler != null) ModReflect.CallStatic(typeof(MachineryTabs), "CollectUnder", handler.transform, tabsList);
+            }
+            CollectTabs(container.contentWindow?.handler);
+            if (equipped && container.parentInventory is GameSlotInventory eqSlot)
+            {
+                var stolen = ModReflect.Get<PixelElement>(eqSlot, "stolenUI");
+                // CollectUnder searches descendants and skips the supplied root itself.
+                MachineryContainerUtils.Collect(stolen, roots);
+                CollectTabs(stolen?.handler);
+            }
+            // Each nested container passes through the same ownership and lock checks.
+            foreach (var tabs in tabsList) tabs.CollectStorage(roots);
+            foreach (var node in roots) CollectStorage(node);
+        }
+
         private void Collect(GameInventory inv, HashSet<GameInventory> seen, GameItem excludedContainer)
         {
-            if (inv == null || !seen.Add(inv) || !Accessible(inv))
-                return;
+            if (!CanScanInventory(inv) || !seen.Add(inv)) return;
+            var children = new List<GameInventory>();
             foreach (GameItem item in inv.childItems)
             {
-                if (item == gun || item == excludedContainer || !Free(item) ||
-                    item.IsGameItemType("FIREARM") || item.IsTag("GUN_FRAME_TAG")) continue;
-                Part def;
-                if (TryPart(item.identifier, out def) || (!independent && item.identifier == ReedSuppressor.Id))
+                if (item == null || item == gun || item == excludedContainer) continue;
+                if (TryPart(item.identifier, out _) || (!independent && item.identifier == ReedSuppressor.Id))
                 {
-                    available.Add(item);
+                    if (Free(item)) available.Add(item);
                     continue;
                 }
-                if (item.contentWindow == null || item.contentWindow.isLocked) continue;
-                if (LincolnItems.IsDeliveryCase(item)) Collect(LincolnItems.GetCaseInventory(item), seen, excludedContainer);
-                else if (item.IsTag("CONTAINER_TAG") || item.IsGameItemType("STORAGE") || Cabinets.IsCabinet(item))
-                    foreach (var child in GraphUtils.FindChildrenType<GameInventory>(item)) Collect(child, seen, excludedContainer);
+                if (!CanEnterContainer(item, gun, excludedContainer)) continue;
+                children.Clear();
+                CollectContainerInventories(item, children);
+                foreach (var child in children) Collect(child, seen, excludedContainer);
             }
         }
 
@@ -809,14 +1135,25 @@ namespace GunsmithExpansion
             available.Clear();
             var e = EmporiumEntry.Instance;
             if (e == null) return;
-            var seen = new HashSet<GameInventory>();
             var bin = TrashInventory(e);
-            if (bin != null) seen.Add(bin);
-            var excludedContainer = bin != null ? bin.GetParentItem() : null;
+            var seen = new HashSet<GameInventory> { bin, e.trashInvElement, e.trashcanInvElement, e.soldElement };
+            var excludedContainer = e.trashcan ?? bin?.GetParentItem();
             Collect(e.invElement, seen, excludedContainer);
             Collect(e.showcaseElement, seen, excludedContainer);
             Collect(e.frontInvinvElement, seen, excludedContainer);
             Collect(e.backInvinvElement, seen, excludedContainer);
+            Collect(e.backInvinvElementCounter, seen, excludedContainer);
+            Collect(e.docInvElement, seen, excludedContainer);
+            Collect(e.vendingFountainElement, seen, excludedContainer);
+            Collect(e.vendingMachineElement, seen, excludedContainer);
+            Collect(e.afterhourInventory, seen, excludedContainer);
+            Collect(e.afterhourPocketSlotInvLeft, seen, excludedContainer);
+            Collect(e.afterhourPocketSlotInvBackpack, seen, excludedContainer);
+            Collect(e.afterhourPocketSlotInvRight, seen, excludedContainer);
+            if (e.afterhourWindow != null)
+                foreach (var inv in GraphUtils.FindChildrenType<GameInventory>(e.afterhourWindow))
+                    Collect(inv, seen, excludedContainer);
+            Collect(e.hiddenElement, seen, excludedContainer);
         }
 
         private bool Unlocked(Part part)
@@ -828,7 +1165,9 @@ namespace GunsmithExpansion
                 (string.IsNullOrEmpty(row.QuestUnlockId) || QuestCompleted?.Invoke(row.QuestUnlockId) == true);
         }
 
-        private string LockReason()
+        private string LockReason() => GetLockReason(gun, invalidLayout);
+
+        internal static string GetLockReason(GameItem gun, bool invalidLayout = false)
         {
             string fault = null;
             foreach (var state in Faults.Get(gun).Values)
@@ -840,6 +1179,7 @@ namespace GunsmithExpansion
                     "貸出品は点検と修理のみ可能です。", "委托待修样枪仅限查伤与故障修复");
             if (fault != null) return fault;
             if (invalidLayout || IsQuestItemLocked(gun) || (ServiceTarget(gun) && RepairOrders.IsRepairOnly(gun)) ||
+                (G009Data.TryGetHost(gun.identifier, out var h) && h.Moddable && !Mounting.Editable(gun)) ||
                 gun.parentInventory == null || EmporiumEntry.Instance == null ||
                 GraphUtils.FindParentEquals(gun, TrashInventory()) ||
                 gun.IsInsideContainerPlacedForSelling() ||
@@ -1113,17 +1453,6 @@ namespace GunsmithExpansion
             return split < 0 ? parent == null : child.Substring(0, split) == parent;
         }
 
-        private static int SortLayer(Layer a, Layer b)
-        {
-            int order = a.Level.CompareTo(b.Level);
-            if (order != 0) return order;
-            if (a.Row.Review.HasValue && a.Row.Review.Value.BelowUid == b.Uid && b.Uid != null &&
-                Array.IndexOf(a.Row.Review.Value.BelowCodes, b.Code) >= 0) return -1;
-            if (b.Row.Review.HasValue && b.Row.Review.Value.BelowUid == a.Uid && a.Uid != null &&
-                Array.IndexOf(b.Row.Review.Value.BelowCodes, a.Code) >= 0) return 1;
-            return a.Sequence.CompareTo(b.Sequence);
-        }
-
         // The overlap rules operate in original top-left pixel coordinates, before display scaling.
         private static int ContactOrder(G009Data.ContactDef[] contacts, List<Layer> layers, int index,
             int x, int y, int initial)
@@ -1243,7 +1572,7 @@ namespace GunsmithExpansion
                 minX = Math.Min(layer.X, minX); minY = Math.Min(layer.Y, minY);
                 maxX = Math.Max(layer.X + layer.Width, maxX); maxY = Math.Max(layer.Y + layer.Height, maxY);
             }
-            layers.Sort(SortLayer);
+            Mounting.OrderLayers(layers, p => p.Level, p => p.Sequence, p => p.Uid, p => p.Code, p => p.Row);
             int w = maxX - minX, h = maxY - minY;
             var colors = new Color32[w * h];
             var order = new int[colors.Length];
@@ -1258,8 +1587,20 @@ namespace GunsmithExpansion
             }
             composite.SetPixels32(colors);
             composite.Apply(false, false);
-            var image = Rect(stage, "Body", bodyOrigin.x + minX * scale, bodyOrigin.y + minY * scale,
-                w * scale, h * scale).gameObject.AddComponent<RawImage>();
+            // The texture always uses original pixels. Keep distant edits and their pins within the stage.
+            float zoom = scale;
+            var origin = bodyOrigin;
+            if ((origin.x + minX * zoom < 352 || origin.x + maxX * zoom > 1904 ||
+                origin.y + minY * zoom < 404 || origin.y + maxY * zoom > 704) &&
+                pieces.Exists(p => CommunityCalibration.HasOverride(host.Code + "|" + p.Uid + "|" + p.Def.Code)))
+            {
+                zoom = Mathf.Min(zoom, Mathf.Min(1552f / w, 300f / h));
+                if (zoom >= 1f) zoom = Mathf.Floor(zoom);
+                origin.x = Mathf.Clamp(origin.x, 352 - minX * zoom, 1904 - maxX * zoom);
+                origin.y = Mathf.Clamp(origin.y, 404 - minY * zoom, 704 - maxY * zoom);
+            }
+            var image = Rect(stage, "Body", origin.x + minX * zoom, origin.y + minY * zoom,
+                w * zoom, h * zoom).gameObject.AddComponent<RawImage>();
             image.raycastTarget = false;
             image.texture = composite;
             foreach (var n in nodes)
@@ -1279,7 +1620,7 @@ namespace GunsmithExpansion
                     else if (uv.Length >= 2) pin = new Vector2((float)uv[0] * comp.CanvasWidth, (float)uv[1] * comp.CanvasHeight);
                     else pin = new Vector2(comp.CanvasWidth / 2f, comp.CanvasHeight / 2f);
                 }
-                n.Pin = new Vector2(Mathf.Round(bodyOrigin.x + scale * pin.x), Mathf.Round(bodyOrigin.y + scale * pin.y));
+                n.Pin = new Vector2(Mathf.Round(origin.x + zoom * pin.x), Mathf.Round(origin.y + zoom * pin.y));
             }
         }
 
@@ -1289,7 +1630,7 @@ namespace GunsmithExpansion
             Color color = active ? Gold : Line;
             int x = n.X + BoxW / 2;
             int y = active ? n.Y + (n.Tray.Shelf == "top" ? BoxH : 0)
-                : n.Tray.Top + (n.Tray.Shelf == "top" ? n.TrayHeight : 0);
+                : n.TrayTop + (n.Tray.Shelf == "top" ? n.TrayHeight : 0);
             int px = (int)n.Pin.x, py = (int)n.Pin.y;
             int mid = (y + py) / 2;
             Paint(wires, "Start", x - 1, Math.Min(y, mid), 2, Math.Abs(y - mid) + 1, color);
@@ -1318,17 +1659,61 @@ namespace GunsmithExpansion
             }
         }
 
+        // Keep native positions first. Move only excess dynamic nodes and keep their filter group.
+        internal static void BalanceTrays(Host h, Slot[] slots, Tray[] trays)
+        {
+            if (CommunityCalibration.SlotsFor(h.Code) == null) return;
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var tray in G009Data.ModdingUiFixedTrays) counts[tray.Id] = 0;
+            int external = 0;
+            foreach (var tray in trays)
+            {
+                counts[tray.Id]++;
+                if (!tray.IsInternal) external++;
+            }
+            // The default five trays hold 44 external cards. There is room for two more columns on the bottom shelf.
+            var available = G009Data.ModdingUiFixedTrays;
+            if (external > 44)
+            {
+                available = (Tray[])available.Clone();
+                int lower = Array.FindIndex(available, tray => tray.Id == "lower_forend");
+                var t = available[lower];
+                available[lower] = new Tray(t.Id, t.TitleZh, t.Left, t.Top, 8, t.Shelf, false);
+                for (int i = 0; i < trays.Length; ++i)
+                    if (trays[i].Id == t.Id) trays[i] = available[lower];
+            }
+            for (int i = trays.Length - 1; i >= 0; --i)
+            {
+                var from = trays[i];
+                if (from.IsInternal || counts[from.Id] <= from.MaxCols * 2 ||
+                    !CommunityCalibration.IsDynamicSlot(h.Code, slots[i].SlotUid)) continue;
+                foreach (var to in available)
+                {
+                    if (to.IsInternal || counts[to.Id] >= to.MaxCols * 2) continue;
+                    counts[from.Id]--;
+                    counts[to.Id]++;
+                    trays[i] = to;
+                    break;
+                }
+            }
+        }
+
         private void Trays()
         {
             Clear(trayArea);
-            foreach (var tray in G009Data.ModdingUiFixedTrays)
+            var trays = nodes.ConvertAll(n => n.Tray).ToArray();
+            BalanceTrays(host, nodes.ConvertAll(n => n.Slot).ToArray(), trays);
+            for (int i = 0; i < trays.Length; ++i) nodes[i].Tray = trays[i];
+            foreach (var fixedTray in G009Data.ModdingUiFixedTrays)
             {
-                var group = nodes.FindAll(n => n.Tray.Id == tray.Id);
+                var group = nodes.FindAll(n => n.Tray.Id == fixedTray.Id);
                 if (group.Count == 0) continue;
+                var tray = group[0].Tray;
                 // Sort on first display. Reserve existing cells before assigning newly exposed children.
                 var occupied = new HashSet<int>();
                 foreach (var n in group)
-                    if (cellPositions.TryGetValue(n.Slot.SlotUid, out int position)) occupied.Add(position);
+                    if (cellPositions.TryGetValue(n.Slot.SlotUid, out int position) &&
+                        (position >= tray.MaxCols * 2 || !occupied.Add(position))) cellPositions.Remove(n.Slot.SlotUid);
                 int count = 0;
                 foreach (var n in group)
                 {
@@ -1341,15 +1726,18 @@ namespace GunsmithExpansion
                     }
                     count = Math.Max(index + 1, count);
                     n.X = tray.Left + 12 + index % tray.MaxCols * StepX;
-                    n.Y = tray.Top + 35 + index / tray.MaxCols * StepY;
+                    n.Y = 35 + index / tray.MaxCols * StepY;
                 }
                 int w = Math.Min(count, tray.MaxCols) * StepX + 16;
                 int h = 39 + ((count + tray.MaxCols - 1) / tray.MaxCols) * StepY;
-                var panel = Paint(trayArea, "Tray", tray.Left, tray.Top, w, h, Color.white, MachineryStyle.BevelFrame, true);
+                int top = tray.Shelf == "bottom" ? Math.Min(tray.Top, 1064 - h) : tray.Top;
+                var panel = Paint(trayArea, "Tray", tray.Left, top, w, h, Color.white, MachineryStyle.BevelFrame, true);
                 Paint(panel.transform, "Fill", 4, 4, w - 8, h - 8, Navy);
                 Caption(panel.transform, TrayTitle(tray.Id), 8, 5, w - 16, 25, 18, Paper);
                 foreach (var n in group)
                 {
+                    n.TrayTop = top;
+                    n.Y += top;
                     n.TrayHeight = h;
                     DrawSlot(panel.transform, n);
                 }
@@ -1361,7 +1749,7 @@ namespace GunsmithExpansion
         {
             string uid = node.Slot.SlotUid;
             bool faint = dimmed.Contains(node.Group);
-            var border = Panel(parent, "Slot", node.X - node.Tray.Left, node.Y - node.Tray.Top, BoxW, BoxH,
+            var border = Panel(parent, "Slot", node.X - node.Tray.Left, node.Y - node.TrayTop, BoxW, BoxH,
                 uid == openSlot ? Gold : node.Installed == null ? Line : Rust);
             node.Border = border.GetComponent<Image>();
             if (faint) border.gameObject.AddComponent<CanvasGroup>().alpha = .32f;
@@ -1568,43 +1956,9 @@ namespace GunsmithExpansion
             return null;
         }
 
-        private sealed class Move
+        private static bool ReserveReturns(IList<GameGridInventory> destinations, List<Move> returns, Move incoming)
         {
-            internal readonly GameItem Item;
-            internal readonly GameInventory From;
-            internal readonly GridShape Before;
-            internal readonly string OldUid;
-            internal GridShape After;
-            internal Move(GameItem item)
-            {
-                Item = item;
-                From = item.parentInventory;
-                Before = item.modifiedShape.Clone();
-                OldUid = Mounting.GetSlotUid(item);
-            }
-        }
-
-        private static bool ReserveReturns(GameGridInventory main, List<Move> returns, Move incoming)
-        {
-            if (returns.Count == 0) return true;
-            if (main == null || main.IsInsertLocked()) return false;
-            var ignored = new List<GameItem>();
-            if (incoming != null && incoming.From == main) ignored.Add(incoming.Item);
-            var placed = new List<GridShape>();
-            var largest = new List<Move>(returns);
-            largest.Sort((a, b) =>
-            {
-                int area = (b.Before.width * b.Before.height).CompareTo(a.Before.width * a.Before.height);
-                return area != 0 ? area : string.CompareOrdinal(a.Item.identifier, b.Item.identifier);
-            });
-            foreach (var move in largest)
-            {
-                if (!main.MayHaveValidInventorySlot(move.Item)) return false;
-                move.After = Locate(main, move.Item, move.Before, null, ignored, placed);
-                if (move.After == null) return false;
-                placed.Add(move.After);
-            }
-            return true;
+            return Mounting.PlanReturns(returns, incoming, destinations);
         }
 
         private static bool DetachItem(GameItem item)
@@ -1618,7 +1972,7 @@ namespace GunsmithExpansion
             return target.UncheckedAccept(item) && item.parentInventory == target;
         }
 
-        private static bool PlaceHost(Move hostMove, GameGridInventory main)
+        private static bool PlaceHost(Move hostMove, IList<GameGridInventory> destinations)
         {
             GameItem item = hostMove.Item;
             var home = hostMove.From;
@@ -1638,10 +1992,14 @@ namespace GunsmithExpansion
                 item.ValidateShapeState();
                 return home.CheckShapePlacement(item, item.modifiedShape, ignored);
             }
-            if (home == main || !GeneralHelper.IsItemEffectivelyOwned(item) || !item.MayRemove() ||
-                main == null || !main.MayHaveValidInventorySlot(item)) return false;
-            at = Locate(main, item, item.modifiedShape, null, ignored, null);
-            return at != null && DetachItem(item) && Put(item, main, at);
+            if (!GeneralHelper.IsItemEffectivelyOwned(item) || ItemPinHelper.IsPinned(item) || !item.MayRemove()) return false;
+            foreach (var grid in destinations)
+            {
+                if (home == grid || grid.IsInsertLocked() || !grid.MayHaveValidInventorySlot(item)) continue;
+                at = Locate(grid, item, item.modifiedShape, null, ignored, null);
+                if (at != null) return DetachItem(item) && Put(item, grid, at);
+            }
+            return false;
         }
 
         private void RollBack(Move hostMove, Move incoming, List<Move> returns)
@@ -1674,14 +2032,16 @@ namespace GunsmithExpansion
             gun.ValidateShapeState();
         }
 
-        private static string NoSpace()
+        private static string NoSpace() => GetNoSpaceText();
+
+        internal static string GetNoSpaceText()
         {
-            return Label("Make room in the main inventory before removing parts.",
-                "Освободите место в основном инвентаре перед снятием деталей.",
-                "Libérez de la place dans l’inventaire principal avant le retrait.",
-                "Haz sitio en el inventario principal antes de retirar las piezas.",
-                "部品を外す前にメインの所持品に空きを作ってください。",
-                "主库存空间不足，请先腾出空位后再卸下部件");
+            return Label("Make room in storage before removing parts.",
+                "Освободите место в инвентаре перед снятием деталей.",
+                "Libérez de la place dans l’inventaire avant le retrait.",
+                "Haz sitio en el inventario antes de retirar las piezas.",
+                "部品を外す前に所持品に空きを作ってください。",
+                "库存空间不足，请先腾出空位后再卸下部件");
         }
 
         private void Change(Node node, Piece next)
@@ -1722,25 +2082,22 @@ namespace GunsmithExpansion
                     next.Item.unitCount != 1 || !Compatible(node, next.Def)) return Conflict();
             }
 
-            var main = EmporiumEntry.Instance.invElement;
             if (!independent)
             {
+                var destinations = Mounting.GetOwnedReturnGrids(gun);
                 var home = gun.parentInventory;
                 bool ok = next != null
-                    ? Mounting.TryInstall(gun, uid, next.Item, main, out _, out reason)
-                    : Mounting.TryUninstall(gun, uid, main, out _, out reason);
+                    ? Mounting.TryInstall(gun, uid, next.Item, destinations, out _, out reason)
+                    : Mounting.TryUninstall(gun, uid, destinations, out _, out reason);
                 if (!ok)
                 {
                     if (reason == Fittings.Conflict) return Conflict();
-                    return next == null ? NoSpace() : NoRoomForBuild();
+                    return reason ?? (next == null ? NoSpace() : NoRoomForBuild());
                 }
                 if (gun.parentInventory == home) return null;
-                return gun.parentInventory == main ? MovedNotice() :
-                    Label("Moved to the back counter.", "Перемещено на задний прилавок.",
-                        "Déplacé sur le comptoir arrière.", "Se ha movido al mostrador trasero.",
-                        "奥のカウンターに移動しました。", "已移入后柜台空位");
+                return MovedNotice();
             }
-            return ChangeIndependent(node, next, main);
+            return ChangeIndependent(node, next, EmporiumEntry.Instance.invElement);
         }
 
         private string ChangeIndependent(Node node, Piece next, GameGridInventory main)
@@ -1765,7 +2122,8 @@ namespace GunsmithExpansion
                     return Conflict();
             }
             if (incoming == null && returns.Count == 0) return null;
-            if (!ReserveReturns(main, returns, incoming)) return NoSpace();
+            var destinations = Mounting.GetOwnedReturnGrids(gun);
+            if (!ReserveReturns(destinations, returns, incoming)) return NoSpace();
             var hostMove = new Move(gun);
             bool committed = false;
             try
@@ -1775,7 +2133,7 @@ namespace GunsmithExpansion
                 {
                     if (!DetachItem(move.Item)) return Conflict();
                     Mounting.SetSlotUid(move.Item, null);
-                    if (!Put(move.Item, main, move.After)) return NoSpace();
+                    if (!Put(move.Item, move.Destination, move.After)) return NoSpace();
                 }
                 if (incoming != null)
                 {
@@ -1786,7 +2144,7 @@ namespace GunsmithExpansion
                 }
                 GunHelper.UpdateCurrentGunStats(gun);
                 gun.ValidateShapeState();
-                if (!PlaceHost(hostMove, main)) return NoRoomForBuild();
+                if (!PlaceHost(hostMove, destinations)) return NoRoomForBuild();
                 committed = true;
             }
             finally
@@ -1797,7 +2155,9 @@ namespace GunsmithExpansion
             return gun.parentInventory != hostMove.From ? MovedNotice() : null;
         }
 
-        private static string NoRoomForBuild()
+        private static string NoRoomForBuild() => GetNoRoomForBuildText();
+
+        internal static string GetNoRoomForBuildText()
         {
             return Label("No space for the enlarged item. Changes cancelled.",
                 "Недостаточно места. Изменения отменены.", "Espace insuffisant. Modifications annulées.",
@@ -1807,11 +2167,10 @@ namespace GunsmithExpansion
 
         private static string MovedNotice()
         {
-            return Label("The larger item was moved to the main inventory.",
-                    "Предмет увеличился и перемещён в основной инвентарь.", "L’objet agrandi a été déplacé dans l’inventaire principal.",
-                    "El objeto ahora ocupa más espacio y se ha movido al inventario principal.",
-                    "サイズが増えたためメインの所持品に移動しました。",
-                    "改装后尺寸增大，已移入主库存空位");
+            return Label("The larger item was moved to a free storage space.",
+                    "Предмет перемещён на свободное место в инвентаре.", "L’objet agrandi a été déplacé dans un emplacement libre.",
+                    "El objeto se ha movido a un espacio libre.", "サイズが増えたため空きスペースに移動しました。",
+                    "改装后尺寸增大，已移入其他库存空位");
         }
     }
 

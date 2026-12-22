@@ -67,7 +67,7 @@ namespace GunsmithExpansion
             SurveyPlan sample = Survey.Sample(source, target);
             if (sample != null)
                 return Survey.CanDo(sample, source);
-            if (source == null || !Faults.IsModGun(target) || (!Sources.Contains(source.identifier) && !Chemistry.IsSolvent(source)))
+            if (!IsRepairTarget(source, target) || (!Sources.Contains(source.identifier) && !Chemistry.IsSolvent(source)))
                 return null;
             if (Find(source, target) != null)
                 return true;
@@ -111,7 +111,7 @@ namespace GunsmithExpansion
                 Survey.Do(source, target, sample);
                 return true;
             }
-            if (source == null || !Faults.IsModGun(target))
+            if (!IsRepairTarget(source, target))
                 return false;
             Plan plan = Find(source, target);
             if (plan == null)
@@ -191,7 +191,7 @@ namespace GunsmithExpansion
             SurveyPlan sample = Survey.Sample(source, target);
             if (sample != null)
                 return Survey.UseLine(sample, target, source, out color);
-            if (source == null || !Faults.IsModGun(target))
+            if (!IsRepairTarget(source, target))
                 return null;
             // Written like the game's lines: the action in bold, the gun underlined.
             string gun = "<u>" + target.GetDisplayName(true) + "</u>";
@@ -240,10 +240,26 @@ namespace GunsmithExpansion
             return false;
         }
 
+        private static bool IsRepairTarget(GameItem source, GameItem gun)
+        {
+            if (source == null || gun == null) return false;
+            if (Faults.IsModGun(gun)) return true;
+            // Keep the native inspection action on items that already have one.
+            return source.identifier == "magnifier" && gun.IsGameItemType("FIREARM") &&
+                !gun.IsTag("GUN_FRAME_TAG") && !GeneralHelper.IsDisplayOnly(gun) && !gun.IsTag("INSPECTABLE_TAG") &&
+                !gun.IsTag(Faults.SurfaceCheckedTag) && !Stolen.IsFound(gun);
+        }
+
         private static Plan Find(GameItem source, GameItem gun)
         {
-            if (source.forceDisableUse || !GeneralHelper.IsItemEffectivelyOwned(source) || !gun.IsTag(Faults.FaultsTag))
+            if (source.forceDisableUse || !GeneralHelper.IsItemEffectivelyOwned(source))
                 return null;
+            if (!Faults.IsModGun(gun))
+                return IsRepairTarget(source, gun) ? new Plan { Inspect = true, Surface = true } : null;
+            if (source.identifier == "magnifier" && Stolen.IsFiled(gun) && !Stolen.IsFound(gun) &&
+                !gun.IsTag(Faults.SurfaceCheckedTag))
+                return new Plan { Inspect = true, Surface = true };
+            if (!gun.IsTag(Faults.FaultsTag)) return null;
             Dictionary<Fault, FaultState> faults = Faults.Get(gun);
             if (faults.Count == 0)
                 return null;
@@ -496,8 +512,13 @@ namespace GunsmithExpansion
                 GunsmithMod.Log(gun.identifier + " " + plan.Fault + " -> " + plan.Result + " with " + source.identifier
                     + (plan.UseUpOther != null ? " and " + plan.UseUpOther.identifier : ""));
             }
-            Faults.Set(gun, faults);
-            RepairOrders.OnFaultsChanged(gun);
+            if (Faults.IsModGun(gun) && gun.IsTag(Faults.FaultsTag))
+            {
+                Faults.Set(gun, faults);
+                if (!plan.Inspect && gun.IsTag(ServiceTag))
+                    Stolen.RepairStarted(gun);
+                RepairOrders.OnFaultsChanged(gun);
+            }
             if (AudioManager.Instance != null && !string.IsNullOrEmpty(source.soundUse))
                 AudioManager.Instance.TryPlayOne(new[] { source.soundUse });
             if (plan.UseUpOther != null)

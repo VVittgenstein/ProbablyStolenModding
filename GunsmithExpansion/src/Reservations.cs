@@ -1010,8 +1010,12 @@ namespace GunsmithExpansion
         private static void Postfix(GunOrderData __instance, bool __runOriginal)
         {
             if (GunsmithMod.VanillaReplaceOnlyMode) return;
-            if (!__runOriginal || __instance.isServiceOrder || __instance.isItemReward)
+            if (!__runOriginal || __instance.isItemReward) return;
+            if (__instance.isServiceOrder)
+            {
+                Stolen.Accepted(__instance);
                 return;
+            }
             StoreClient client = PlayerStore.Instance?.currentClientInstance?.GetClientBlueprint();
             if (client?.gunOrderData == __instance)
                 Reservations.CompleteSale(__instance, GunOrderData.ResolveOrderGun(), client);
@@ -1024,6 +1028,9 @@ namespace GunsmithExpansion
     [HarmonyPatch(typeof(GunOrderItemReward), nameof(GunOrderItemReward.BeginRewardPick))]
     internal static class ItemRewardAcceptedPatch
     {
+        // HarmonyX 2.3 allocates __runOriginal when it emits prefixes.
+        private static void Prefix() { }
+
         private static void Postfix(StoreClient storeClient, GameItem gun, Dialogue __result, bool __runOriginal)
         {
             if (GunsmithMod.VanillaReplaceOnlyMode) return;
@@ -1037,6 +1044,8 @@ namespace GunsmithExpansion
     [HarmonyPatch(typeof(StoreClient), nameof(StoreClient.OnItemBought))]
     internal static class CounterGunSalePatch
     {
+        private static void Prefix() { }
+
         private static void Postfix(StoreClient __instance, GameItem item, int cost, bool __runOriginal)
         {
             if (GunsmithMod.VanillaReplaceOnlyMode) return;

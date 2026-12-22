@@ -431,21 +431,44 @@ namespace GunsmithExpansion
         [HarmonyPatch(typeof(Stolen), nameof(Stolen.OnSurfaceCheck))]
         private static class InspectionPatch
         {
-            private static void Postfix(GameItem gun)
+            private static void Prefix(GameItem gun, out bool __state)
             {
-                if (!Active || gun == null || !Stolen.IsFound(gun)) return;
-                var st = Read("Q02");
-                var seller = PlayerStore.Instance.currentClientInstance?.GetClientBlueprint();
-                if (st.accepted && seller != null && Stolen.InspectedGun(seller) == gun)
-                    gun.ModifyTag(Checked, tag => tag.Enable().SetInt(st.attempt_uid), false);
+                __state = Active && Stolen.IsFiled(gun) && !Stolen.IsFound(gun);
+            }
+
+            private static void Postfix(GameItem gun, bool __state)
+            {
+                if (!__state || !Stolen.IsFound(gun)) return;
+                var client = PlayerStore.Instance?.currentClientInstance?.GetClientBlueprint();
+                if (Stolen.InspectedGun(client) != gun) return;
+                int? attempt = CurrentInspectionAttempt();
+                if (attempt.HasValue)
+                    gun.ModifyTag(Checked, tag => tag.Enable().SetInt(attempt.Value), false);
             }
         }
 
-        private static void Refusal(GameItem item, StoreClient client)
+        internal static int? CurrentInspectionAttempt()
         {
-            if (!Active || item == null || client == null || !Stolen.IsFound(item)) return;
+            if (!Active) return null;
             var st = Read("Q02");
-            if (!st.accepted || !item.IsTag(Checked) || item.GetTagReadonly(Checked).GetInt() != st.attempt_uid) return;
+            return st.accepted ? st.attempt_uid : (int?)null;
+        }
+
+        internal static int? CheckedAttempt(GameItem gun)
+        {
+            return gun.IsTag(Checked) ? gun.GetTagReadonly(Checked).GetInt() : (int?)null;
+        }
+
+        internal static void ClearCheckedAttempt(GameItem gun)
+        {
+            if (gun.IsTag(Checked)) gun.DisableTag(Checked, false);
+        }
+
+        private static void Refusal(int attempt)
+        {
+            if (!Active) return;
+            var st = Read("Q02");
+            if (!st.accepted || attempt != st.attempt_uid || st.progress >= 1) return;
             st.progress = 1;
             st.Save();
         }

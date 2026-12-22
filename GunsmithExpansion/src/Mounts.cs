@@ -9,6 +9,8 @@ namespace GunsmithExpansion
     internal static partial class Mounting
     {
         private const int Cell = 16;
+        internal static bool ReserveReturns(List<Move> moves, IList<GameGridInventory> destinations)
+            => PlanReturns(moves, null, destinations);
         private static readonly int[] NeighborDx = { 1, -1, 0, 0 };
         private static readonly int[] NeighborDy = { 0, 0, 1, -1 };
 
@@ -24,10 +26,14 @@ namespace GunsmithExpansion
                     if (uid == special.SlotUid && code == special.PartCode)
                     {
                         row = special;
+                        CommunityCalibration.AdjustOverlay(ref row);
                         return true;
                     }
             }
-            return G009Data.TryGetOverlay(host.Code, uid, code, out row);
+            if (!G009Data.TryGetOverlay(host.Code, uid, code, out row))
+                return CommunityCalibration.TryGetSynthesizedOverlay(host, uid, code, out row);
+            CommunityCalibration.AdjustOverlay(ref row);
+            return true;
         }
 
         internal static void Placement(Overlay row, IDictionary<string, string> load, out int x, out int y, out int layer)
@@ -35,7 +41,7 @@ namespace GunsmithExpansion
             x = row.ResolvedX;
             y = row.ResolvedY;
             layer = row.ResolvedLayer;
-            if (G009Data.TryGetCalibration(row.Key, out var adjustment))
+            if (!CommunityCalibration.HasOverride(row.Key) && G009Data.TryGetCalibration(row.Key, out var adjustment))
             {
                 x += adjustment.Dx - row.Dx;
                 y += adjustment.Dy - row.Dy;
@@ -134,6 +140,7 @@ namespace GunsmithExpansion
         // or deliberately hidden mount can still expose visible child sockets.
         internal static void Bind(GameItem mod, string code)
         {
+            CommunityCalibration.TrackAccessory(mod, code);
             var originalSprites = mod.parentItemSpriteModifierForItemFunc;
             var originalShape = mod.parentItemShapeModifierForItemFunc;
             mod.parentItemSpriteModifierForItemFunc = (part, inv, marker, shape, tags, gun) =>
@@ -156,8 +163,13 @@ namespace GunsmithExpansion
                 Placement(row, load, out int x, out int y, out int level);
                 foreach (var piece in Sections(picture, host, load, row, x, y, level, false))
                 {
-                    var overlay = new ItemSpriteModifier(piece.Value, new Vector2(x, -y), 0, false, piece.Key);
-                    if (piece.Key < 0) behind.GetOrCreateValue(gun)[piece.Value] = piece.Key;
+                    var image = piece.Value;
+                    if (piece.Key < 0)
+                    {
+                        if (Repeated(load, code)) image = RearSprite(image, piece.Key);
+                        behind.GetOrCreateValue(gun)[image] = piece.Key;
+                    }
+                    var overlay = new ItemSpriteModifier(image, new Vector2(x, -y), 0, false, piece.Key);
                     result.Add(piece.Key < 0 ? overlay.WithLayer(-1) : overlay.WithLayer(piece.Key));
                 }
                 return result;
@@ -177,6 +189,24 @@ namespace GunsmithExpansion
                 }
                 return Footprint(row, gun.shape, ItemShapes.GridPixelOffset(gun), ItemShapes.GetTrimTop(gun));
             };
+        }
+
+        private static bool Repeated(IDictionary<string, string> load, string code)
+        {
+            int count = 0;
+            foreach (var part in load.Values) if (part == code && ++count > 1) return true;
+            return false;
+        }
+
+        // Native rear ordering identifies a rendered layer by Sprite. Two copies of the same part
+        // at different depths need distinct Sprite identities, while sharing their texture.
+        private static readonly Dictionary<(Sprite, int), Sprite> rearSprites = new Dictionary<(Sprite, int), Sprite>();
+        private static Sprite RearSprite(Sprite source, int layer)
+        {
+            var key = (source, layer);
+            if (!rearSprites.TryGetValue(key, out var sprite) || sprite == null)
+                rearSprites[key] = sprite = UnityEngine.Object.Instantiate(source);
+            return sprite;
         }
 
         // Native priority is local to one slot. Order the negative layers across
@@ -219,16 +249,78 @@ namespace GunsmithExpansion
             return false;
         }
 
-        private static bool Cover(Host host, IDictionary<string, string> load, string parent, int x, int y,
+        // Each level has its own dependency graph. Sequence also breaks cycles.
+        internal static void OrderLayers<T>(IList<T> layers, Func<T, int> getLevel, Func<T, int> getSequence,
+            Func<T, string> getUid, Func<T, string> getCode, Func<T, Overlay> getRow)
+        {
+            var groups = new SortedDictionary<int, List<T>>();
+            foreach (var item in layers)
+            {
+                int level = getLevel(item);
+                if (!groups.TryGetValue(level, out var group)) groups.Add(level, group = new List<T>());
+                group.Add(item);
+            }
+            int output = 0;
+            foreach (var group in groups.Values)
+            {
+                int n = group.Count;
+                if (n == 1) { layers[output++] = group[0]; continue; }
+                var degree = new int[n];
+                var edges = new List<int>[n];
+                for (int i = 0; i < n; ++i)
+                {
+                    var review = getRow(group[i]).Review;
+                    if (review?.BelowUid == null || review.Value.BelowCodes == null) continue;
+                    for (int j = 0; j < n; ++j)
+                    {
+                        if (i == j || getUid(group[j]) != review.Value.BelowUid ||
+                            Array.IndexOf(review.Value.BelowCodes, getCode(group[j])) < 0) continue;
+                        if (edges[i] == null) edges[i] = new List<int>();
+                        edges[i].Add(j);
+                        degree[j]++;
+                    }
+                }
+                for (int k = 0; k < n; ++k)
+                {
+                    int ready = -1, first = -1;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        if (degree[i] < 0) continue;
+                        if (first < 0 || getSequence(group[i]) < getSequence(group[first])) first = i;
+                        if (degree[i] == 0 && (ready < 0 || getSequence(group[i]) < getSequence(group[ready]))) ready = i;
+                    }
+                    int chosen = ready < 0 ? first : ready;
+                    layers[output++] = group[chosen];
+                    degree[chosen] = -1;
+                    if (edges[chosen] != null)
+                        foreach (int j in edges[chosen]) if (degree[j] > 0) degree[j]--;
+                }
+            }
+        }
+
+        internal static bool Cover(Host host, IDictionary<string, string> load, string parent, int x, int y,
             bool q06, out int[] cut)
         {
             cut = null;
             var rules = G009Data.CompositionRules;
-            foreach (var pair in load)
+            var layers = new List<(Overlay row, int level, int sequence)> { (default, 0, 0) };
+            foreach (var node in Fittings.GetActiveSlotNodes(host, load))
             {
-                int split = pair.Key.LastIndexOf('>');
-                if ((split < 0 ? null : pair.Key.Substring(0, split)) != parent ||
-                    !TryOverlay(host, load, pair.Key, pair.Value, out var child) || child.ResolvedView == null) continue;
+                if (!load.TryGetValue(node.SlotUid, out string code) ||
+                    !TryOverlay(host, load, node.SlotUid, code, out var row) || row.IsInternal ||
+                    !string.IsNullOrEmpty(row.Hidden) || string.IsNullOrEmpty(row.ResolvedSpriteKey)) continue;
+                Placement(row, load, out _, out _, out int level);
+                layers.Add((row, level, layers.Count));
+            }
+            OrderLayers(layers, p => p.level, p => p.sequence, p => p.row.SlotUid, p => p.row.PartCode, p => p.row);
+            int pIndex = layers.FindIndex(p => p.row.SlotUid == parent);
+            if (pIndex < 0) return false;
+            for (int j = pIndex + 1; j < layers.Count; ++j)
+            {
+                var child = layers[j].row;
+                if (child.SlotUid == null || child.ResolvedView == null) continue;
+                int split = child.SlotUid.LastIndexOf('>');
+                if ((split < 0 ? null : child.SlotUid.Substring(0, split)) != parent) continue;
                 int[] window;
                 if (!(q06 && rules.Q06CoverWindows.TryGetValue(child.ResolvedView, out window)) &&
                     !rules.CoverWindows.TryGetValue(child.ResolvedView, out window)) continue;
@@ -450,7 +542,7 @@ namespace GunsmithExpansion
             var parts = new List<string>();
             foreach (var pair in load) parts.Add(pair.Key + "|" + pair.Value);
             parts.Sort(StringComparer.Ordinal);
-            string key = string.Join(";", parts.ToArray());
+            string key = string.Join(";", parts.ToArray()) + "#" + CommunityCalibration.Revision;
             if (!fitted.TryGetValue(gun, out var cache) || cache.Key != key)
             {
                 fitted.Remove(gun);
@@ -478,6 +570,9 @@ namespace GunsmithExpansion
         internal static void ClearSprites()
         {
             silhouettes.Clear();
+            foreach (var sprite in rearSprites.Values)
+                if (sprite != null) UnityEngine.Object.Destroy(sprite);
+            rearSprites.Clear();
             foreach (var layers in sectionCache.Values)
                 foreach (var sprite in layers.Values)
                     if (sprite != null)

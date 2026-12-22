@@ -20,6 +20,55 @@ namespace GunsmithExpansion
         {
             foreach (var row in G009Data.VanillaGunModPlacements)
                 if (row.Blocked) blocked.Add(row.Gun + "|" + row.Mod);
+            RebuildProjections();
+        }
+
+        private static Node[] Combine(Node[] original, Node[] added)
+        {
+            if (added == null || added.Length == 0) return original;
+            if (original == null || original.Length == 0) return added;
+            var result = new Node[original.Length + added.Length];
+            original.CopyTo(result, 0);
+            added.CopyTo(result, original.Length);
+            return result;
+        }
+
+        internal static Node[] GetRootSlots(Host host)
+            => Combine(host.RootSlots, CommunityCalibration.SlotsFor(host.Code)?.Roots);
+
+        internal static bool TryGetChildSlots(Host host, string mountKey, out Node[] children)
+        {
+            children = null;
+            host.ChildSlotsByMount?.TryGetValue(mountKey, out children);
+            var extra = CommunityCalibration.SlotsFor(host.Code);
+            if (extra != null && extra.Children.TryGetValue(mountKey, out var added))
+                children = Combine(children, added);
+            return children != null;
+        }
+
+        internal static bool TryGetSlotNode(Host host, string slotUid, out Node node)
+        {
+            node = default;
+            if (string.IsNullOrEmpty(slotUid)) return false;
+            int split = slotUid.LastIndexOf('>');
+            Node[] branch;
+            if (split < 0) branch = GetRootSlots(host);
+            else
+            {
+                int colon = slotUid.IndexOf(':', split);
+                if (colon <= split + 1 || !TryGetChildSlots(host, slotUid.Substring(0, split) + "|" +
+                    slotUid.Substring(split + 1, colon - split - 1), out branch)) return false;
+            }
+            if (branch != null)
+                foreach (var n in branch) if (n.SlotUid == slotUid) { node = n; return true; }
+            return false;
+        }
+
+        internal static void RebuildProjections()
+        {
+            Slots.Clear();
+            Guns.Clear();
+            GameMods.Clear();
             var fits = new Dictionary<string, HashSet<string>>();
             foreach (var a in G009Data.Accessories) fits[a.Code] = new HashSet<string>();
             foreach (var h in G009Data.Hosts)
@@ -27,8 +76,12 @@ namespace GunsmithExpansion
                 var groups = new HashSet<string>();
                 if (h.Moddable)
                 {
-                    Project(h, h.RootSlots, groups, fits);
-                    foreach (var branch in h.ChildSlotsByMount.Values) Project(h, branch, groups, fits);
+                    Project(h, GetRootSlots(h), groups, fits);
+                    var keys = new HashSet<string>(h.ChildSlotsByMount.Keys, StringComparer.Ordinal);
+                    var extra = CommunityCalibration.SlotsFor(h.Code);
+                    if (extra != null) keys.UnionWith(extra.Children.Keys);
+                    foreach (var key in keys)
+                        if (TryGetChildSlots(h, key, out var branch)) Project(h, branch, groups, fits);
                 }
                 Slots[h.ItemId] = Sorted(groups);
             }
@@ -76,7 +129,7 @@ namespace GunsmithExpansion
             if (!host.Moddable || host.RootSlots == null) return nodes;
             var seen = new HashSet<string>();
             int internalCount = 0;
-            foreach (Node root in host.RootSlots)
+            foreach (Node root in GetRootSlots(host))
             {
                 if (root.IsInternal && ++internalCount > host.InternalSlotCount) continue;
                 Visit(host, root, mountedCodes, nodes, seen);
@@ -89,7 +142,7 @@ namespace GunsmithExpansion
             if (!seen.Add(node.SlotUid)) return;
             nodes.Add(node);
             if (load == null || !load.TryGetValue(node.SlotUid, out string code)) return;
-            if (host.ChildSlotsByMount.TryGetValue(node.SlotUid + "|" + code, out var children))
+            if (TryGetChildSlots(host, node.SlotUid + "|" + code, out var children))
                 foreach (var child in children)
                     Visit(host, child, load, nodes, seen);
         }
@@ -101,8 +154,15 @@ namespace GunsmithExpansion
 
         internal static bool FitsNode(Host h, Node slot, Part part)
         {
-            if (!h.Moddable || !Has(slot.AllowedCodes, part.Code) || Has(h.CoreConflictingCodes, part.Code))
-                return false;
+            if (!h.Moddable || slot.SlotUid == null) return false;
+            if (CommunityCalibration.TryGetAllowOverride(h.Code, slot.SlotUid, part.Code, out bool allow)) return allow;
+            return BaselineFits(h, slot, part);
+        }
+
+        internal static bool BaselineFits(Host h, Node slot, Part part)
+        {
+            if (!Has(slot.AllowedCodes, part.Code)) return false;
+            if (Has(h.CoreConflictingCodes, part.Code)) return false;
             if (part.ItemId == "pistol_switch" && !h.AllowsPistolSwitch) return false;
             if (part.RequiresScopeRingMount && !Has(part.AllowedRingMountCodes, slot.ParentCode)) return false;
             if (part.IsVanillaMod && blocked.Contains(h.ItemId + "|" + part.ItemId)) return false;
@@ -128,18 +188,21 @@ namespace GunsmithExpansion
         {
             failReason = Conflict;
             if (string.IsNullOrEmpty(slotUid) || !G009Data.TryGetAccessory(candidateCode, out var part)) return false;
+            bool free = CommunityCalibration.ExplicitlyAllowed(host.Code, slotUid, part.Code);
             var trial = new Dictionary<string, string>(StringComparer.Ordinal);
             if (mountedCodes != null)
                 foreach (var pair in mountedCodes)
                 {
                     if (Below(pair.Key, slotUid)) continue;
-                    if (!G009Data.TryGetAccessory(pair.Value, out var other) || MutuallyExclusive(part, other)) return false;
+                    if (!G009Data.TryGetAccessory(pair.Value, out var other) ||
+                        !free && !CommunityCalibration.ExplicitlyAllowed(host.Code, pair.Key, other.Code) &&
+                        MutuallyExclusive(part, other)) return false;
                     trial.Add(pair.Key, other.Code);
                 }
             var slot = GetActiveSlotNodes(host, trial).Find(n => n.SlotUid == slotUid);
             if (!FitsNode(host, slot, part)) return false;
             trial.Add(slotUid, part.Code);
-            if (host.IsEcosystem && SceneConflict(host, trial, slot)) return false;
+            if (!free && host.IsEcosystem && SceneConflict(host, trial, slot)) return false;
             failReason = null;
             return true;
         }
@@ -161,18 +224,13 @@ namespace GunsmithExpansion
             {
                 string key = other.SlotUid;
                 if (Below(key, uid) || Below(uid, key) || !trial.TryGetValue(key, out string code)) continue;
+                if (CommunityCalibration.ExplicitlyAllowed(h.Code, key, code)) continue;
                 if (!Mounting.TryOverlay(h, trial, key, code, out var b) || !Mounting.Box(b, out var rb)) continue;
                 if (special)
                 {
                     if (CollidesWithRail(a, b, rb) || CollidesWithRail(b, a, ra)) return true;
                     if (uid == "spt:1:mod_mount" || key == "spt:1:mod_mount" || candidate.Orientation != "top12") continue;
-                    if (other.Orientation == "top12")
-                    {
-                        string ca = G009Data.AccessoriesByCode[trial[uid]].FunctionalCategory;
-                        string cb = G009Data.AccessoriesByCode[code].FunctionalCategory;
-                        if ((ca.StartsWith("optic_", StringComparison.Ordinal) && cb == "tactical_laser_light") ||
-                            (cb.StartsWith("optic_", StringComparison.Ordinal) && ca == "tactical_laser_light")) return true;
-                    }
+                    // All top rail pairs, including optics and lights, use the calibrated overlap below.
                 }
                 else
                 {

@@ -398,8 +398,15 @@ namespace GunsmithExpansion
             retry.NextDialogue().SetText(client.displayName, order.dialogText).SetEndAction(() => PresentServiceGun(client));
             room.AddChoice(DirectoryMaster.Item("slip", true), retry.plainText, "", retry);
             Dialogue leave = new Dialogue().SetText("PLAYER", Text.Pick("今天无法接下这笔维修。", "I cannot take this repair today."));
-            room.AddChoice(DirectoryMaster.Item("slip", true), leave.plainText, "", leave, Reservations.Leave);
+            room.AddChoice(DirectoryMaster.Item("slip", true), leave.plainText, "", leave, DeclineForSpace);
             DialogUIManager.Instance.StartDialogue(room, true);
+        }
+
+        private static void DeclineForSpace()
+        {
+            if (!GunsmithMod.VanillaReplaceOnlyMode && DialogUIManager.Instance != null)
+                Stolen.Refused(Stolen.Capture(PlayerStore.Instance, waitingForSpace: true));
+            Reservations.Leave();
         }
 
         // GunOrderData.CreateServiceGun has made the gun from serviceGunId, set the game's condition and the

@@ -245,18 +245,28 @@ namespace GunsmithExpansion
             }
         }
 
-        [HarmonyPatch("GunsmithExpansion.ModificationMenu+DoubleClickPatch", "Prefix", MethodType.Normal)]
+        [HarmonyPatch]
         private static class NativeClick
         {
+            private static MethodBase TargetMethod() =>
+                AccessTools.Method("GunsmithExpansion.ModificationMenu+DoubleClickPatch:Prefix");
+
+            private static bool Prepare() => TargetMethod() != null;
+
             private static void Postfix(GameItem newItem, ref bool __result)
             {
                 if (!__result && NativeWindow(newItem)) __result = true;
             }
         }
 
-        [HarmonyPatch("GunsmithExpansion.ModificationMenu+ConditionsPatch", "Postfix", MethodType.Normal)]
+        [HarmonyPatch]
         private static class NativeButton
         {
+            private static MethodBase TargetMethod() =>
+                AccessTools.Method("GunsmithExpansion.ModificationMenu+ConditionsPatch:Postfix");
+
+            private static bool Prepare() => TargetMethod() != null;
+
             // __3 is the current item and __5 is the incoming canOpen flag.
             // Do not restore the old flat unload action on a hierarchical gun.
             private static void Prefix(GameItem __3, bool __5, out bool __state)
