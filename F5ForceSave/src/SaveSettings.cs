@@ -1,114 +1,132 @@
 using System;
+using System.Collections.Generic;
 
 namespace F5ForceSave
 {
-    // The "Saves" group of this mod's settings in the Mods panel (from lin-and-tree's pull request #1): whether the number of
-    // F5 saves per slot is limited, whether the limit follows "Saved days per run" in the game options, the limit otherwise,
-    // and whether copying a slot on the Load Game screen leaves the F5 saves out (CopyHistory). The defaults keep the
-    // retention of 1.7.0. 1.8.0: names and explanations in Chinese, English and Russian; the group name is fixed text in the
-    // three languages, as the key group's, because the game takes it once when the entry is defined; lowering the limit asks
-    // for confirmation (SaveSettingsUi). With F5 Quick Save Plus running, its own settings apply.
-    internal static class SaveSettings
+    internal static partial class SaveSettings
     {
-        internal const int MaxManualLimit = 100;
-        internal const string LimitKey = "limit_manual_saves";
-        internal const string MatchKey = "manual_limit_match_game";
-        internal const string CountKey = "manual_save_limit";
-        internal const string CopyKey = "exclude_manual_on_copy";
-        // T-031: the save before sleeping (SleepSave), off by default.
+        internal const string Section = "存档 / Saves / Сохранения";
+        internal const string CountKey = "recent_save_limit";
+        internal const string SnapshotKey = "customer_snapshot";
         internal const string SleepKey = "save_before_sleep";
         internal const string ExitKey = "save_on_exit";
-        internal static bool SaveOnExit { get { return (ModConfig.Find(F5ForceSaveMod.ModId)?.Get(ExitKey) as ConfigEntry<bool>)?.Value ?? false; } }
-        internal const string PerfSection = "性能优化 / Performance / Производительность";
-        internal const string SoldLoadKey = "opt_sold_load";
-        internal const string SoldCompactKey = "opt_sold_compact";
-        internal const string EntryOptionsKey = "opt_skip_unchanged_options";
-        internal const string GridSlotsKey = "opt_grid_slot_lookup";
-        internal static bool PerformanceEnabled(string key)
-        {
-            return (ModConfig.Find(F5ForceSaveMod.ModId)?.Get(key) as ConfigEntry<bool>)?.Value ?? true;
-        }
-
-        internal const string Section = "存档 / Saves / Сохранения";
         internal const string MigrationActionId = "migrate_legacy_saves";
-        private static ConfigEntry<bool> limitManual;
-        private static ConfigEntry<bool> matchGame;
-        private static ConfigEntry<int> manualLimit;
-        private static ConfigEntry<bool> excludeManualOnCopy;
-        private static ConfigEntry<bool> saveBeforeSleep;
+        private const string Service = "EnableCustomerSnapshot.v1";
+        private const string SaveKeyMigrated = "additional_save_key_migrated_v2";
+        private static ConfigEntry<int> count;
+        private static ConfigEntry<bool> sleep, exit, snapshot;
+        internal static bool SaveBeforeSleep { get { return sleep?.Value ?? false; } }
+        internal static bool SaveOnExit { get { return exit?.Value ?? false; } }
+        internal static bool Snapshots { get { return snapshot?.Value ?? false; } }
+        internal static int CurrentLimit() { return count?.Value ?? 0; }
 
-        internal static bool LimitManual { get { return limitManual == null || limitManual.Value; } }
-        internal static bool MatchGame { get { return matchGame == null || matchGame.Value; } }
-        internal static int ManualLimit { get { return EffectiveLimit(MatchGame, EmporiumOption.SaveHistoryDays, manualLimit == null ? EmporiumOption.SaveHistoryDays : manualLimit.Value); } }
-        internal static bool ExcludeManualOnCopy
+        // SaveHistoryDays is the cleanup allowance while this mod runs. Convert both
+        // legacy profiles using the underlying option, including before the options scene.
+        private static int GameLimit()
         {
-            get
-            {
-                var live = ModConfig.Find(F5ForceSaveMod.ModId)?.Get(CopyKey) as ConfigEntry<bool>;
-                return (live ?? excludeManualOnCopy)?.Value ?? false;
-            }
+            var options = EmporiumOption.Instance;
+            int days = options != null ? options.saveHistoryDays :
+                ES3.Load<int>("saveHistoryDays", EmporiumOption.SAVE_HISTORY_DAYS_DEFAULT);
+            return Math.Max(1, Math.Min(EmporiumOption.SAVE_HISTORY_DAYS_MAX, days));
         }
 
-        // Read like ExcludeManualOnCopy, from the entry registered now, so an applied change counts at the next night.
-        internal static bool SaveBeforeSleep
+        internal static int ConvertLimit(Dictionary<string, string> values, int game, int fallback)
         {
-            get
-            {
-                var live = ModConfig.Find(F5ForceSaveMod.ModId)?.Get(SleepKey) as ConfigEntry<bool>;
-                return (live ?? saveBeforeSleep)?.Value ?? false;
-            }
-        }
-
-        // The limit in effect; 0 when F5 saves are not limited.
-        internal static int CurrentLimit()
-        {
-            return LimitManual ? ManualLimit : 0;
+            if (values == null) return fallback;
+            bool limited = true, match = true;
+            int manual = game;
+            bool hasLimit = values.TryGetValue("limit_manual_saves", out var l);
+            bool hasMatch = values.TryGetValue("manual_limit_match_game", out var m);
+            bool hasCount = values.TryGetValue("manual_save_limit", out var n);
+            if (!hasLimit && !hasMatch && !hasCount) return fallback;
+            if (hasLimit && (!bool.TryParse(l, out limited) || !limited)) return 0;
+            if (hasMatch && !bool.TryParse(m, out match)) return 0;
+            if (!match && hasCount && (!int.TryParse(n, out manual) || manual < 1 || manual > 100)) return 0;
+            int sum = game + (match ? game : manual);
+            return sum > 100 ? 0 : sum;
         }
 
         internal static void Load()
         {
-            // ModLoader can initialize before EmporiumOption. In that case read
-            // the same existing setting the game itself loads, without saving it.
-            int originalLimit = EmporiumOption.SaveHistoryDays;
-            if (EmporiumOption.Instance == null)
-                originalLimit = Math.Max(1, Math.Min(EmporiumOption.SAVE_HISTORY_DAYS_MAX,
-                    ES3.Load<int>("saveHistoryDays", EmporiumOption.SAVE_HISTORY_DAYS_DEFAULT)));
-            Define(ModHelper.GetConfig(F5ForceSaveMod.ModId), originalLimit);
+            var config = ModHelper.GetConfig(F5ForceSaveMod.ModId);
+            // Look only at this mod's loaded settings. Defining the old keys would create obsolete UI rows.
+            var raw = ModReflect.Get<Dictionary<string, string>>(config, "rawValues");
+            count = config.Define(CountKey, 10, Section, Text.CountSettingLabel, 0, 100, Text.CountSettingTooltip);
+            snapshot = config.Define(SnapshotKey, false, Section, Text.SnapshotLabel, Text.SnapshotTooltip);
+            sleep = config.Define(SleepKey, false, Section, Text.SleepSettingLabel, Text.SleepSettingTooltip);
+            exit = config.Define(ExitKey, false, Section, Text.ExitSettingLabel, Text.ExitSettingTooltip);
+            DefinePerformance(config);
+            if (raw != null && !raw.ContainsKey(CountKey))
+            {
+                // The loader may initialize before the options scene. Read the game's own
+                // setting only for a legacy profile, never its save index or history.
+                if (raw.ContainsKey("limit_manual_saves") || raw.ContainsKey("manual_limit_match_game") || raw.ContainsKey("manual_save_limit"))
+                {
+                    try
+                    {
+                        count.Set(ConvertLimit(raw, GameLimit(), 10));
+                    }
+                    catch (Exception e)
+                    {
+                        count.Set(0);
+                        UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "old limit unavailable, keeping all saves: " + e.Message);
+                    }
+                }
+            }
+            // ModConfig preserves unregistered keys on save. Keep this marker out of
+            // the settings UI and never normalize a player's later changes on startup.
+            if (raw != null && !raw.ContainsKey(SaveKeyMigrated))
+            {
+                SaveKey.ClearLegacyDuplicate();
+                raw[SaveKeyMigrated] = "true";
+            }
+            config.Save();
         }
 
-        private static readonly ConfigEntry<bool>[] performance = new ConfigEntry<bool>[4];
-        private static void BindPerformance(int index, ConfigEntry<bool> entry)
+        internal static void Expose()
         {
-            var old = performance[index];
-            if (ReferenceEquals(old, entry)) return;
-            if (old != null) old.OnChanged -= PerformanceChanged;
-            performance[index] = entry;
-            entry.OnChanged += PerformanceChanged;
+            try { ModHelper.Expose(F5ForceSaveMod.ModId, Service, new Func<Dictionary<string, string>, bool>(Enable)); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "snapshot service: " + e.Message); }
         }
-        private static void PerformanceChanged(bool value) { PerfCoordinator.Refresh(); }
 
-        internal static void Define(ModConfig config, int originalLimit)
+        internal static void Withdraw()
         {
-            limitManual = config.Define(LimitKey, true, Section, Text.LimitSettingLabel, Text.LimitSettingTooltip);
-            matchGame = config.Define(MatchKey, true, Section, Text.MatchSettingLabel, Text.MatchSettingTooltip);
-            manualLimit = config.Define(CountKey, Math.Max(1, Math.Min(MaxManualLimit, originalLimit)), Section,
-                Text.CountSettingLabel, 1, MaxManualLimit, Text.CountSettingTooltip);
-            excludeManualOnCopy = config.Define(CopyKey, false, Section, Text.CopySettingLabel, Text.CopySettingTooltip);
-            saveBeforeSleep = config.Define(SleepKey, false, Section, Text.SleepSettingLabel, Text.SleepSettingTooltip);
-            config.Define(ExitKey, false, Section, Text.ExitSettingLabel, Text.ExitSettingTooltip);
-            BindPerformance(0, config.Define(SoldLoadKey, true, PerfSection, Text.SoldLoadLabel, Text.SoldLoadTooltip));
-            BindPerformance(1, config.Define(SoldCompactKey, true, PerfSection, Text.SoldCompactLabel, Text.SoldCompactTooltip));
-            BindPerformance(2, config.Define(EntryOptionsKey, true, PerfSection, Text.EntryOptionsLabel, Text.EntryOptionsTooltip));
-            BindPerformance(3, config.Define(GridSlotsKey, true, PerfSection, Text.GridSlotsLabel, Text.GridSlotsTooltip));
-            // Entries use the native Apply flow. The copier reads the currently
-            // registered value, so applied changes do not require a restart.
+            try { ModHelper.Expose(F5ForceSaveMod.ModId, Service, null); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "removing snapshot service: " + e.Message); }
         }
 
-        internal static int EffectiveLimit(bool match, int original, int custom)
+        private static bool Enable(Dictionary<string, string> old)
         {
-            return Math.Max(1, Math.Min(match ? EmporiumOption.SAVE_HISTORY_DAYS_MAX : MaxManualLimit, match ? original : custom));
+            if (!QuickHistory.Handles() || snapshot == null || !SnapshotSupport.Available()) return false;
+            try
+            {
+                var config = snapshot.Config;
+                if (old != null)
+                {
+                    bool importedSaveKey = false;
+                    foreach (var entry in config.Entries)
+                    {
+                        if (!old.TryGetValue(entry.Key, out string value) || entry == snapshot) continue;
+                        if (entry is ConfigEntry<bool> flag && bool.TryParse(value, out bool enabled)) flag.Set(enabled);
+                        if (entry is ConfigEntry<string> key && entry.Choices != null && Array.IndexOf(entry.Choices, value) >= 0)
+                        {
+                            key.Set(value);
+                            if (entry.Key == SaveKey.ConfigKey) importedSaveKey = true;
+                        }
+                    }
+                    // The Plus import is explicit. Check the imported pair only after both entries have been applied.
+                    if (importedSaveKey) SaveKey.ClearLegacyDuplicate();
+                    count.Set(ConvertLimit(old, GameLimit(), count.Value));
+                }
+                snapshot.Set(true);
+                config.Save();
+                return snapshot.Value;
+            }
+            catch (Exception e)
+            {
+                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "importing settings: " + e.Message);
+                return false;
+            }
         }
-
-        internal static bool CanAdjust(bool limited, bool match) { return limited && !match; }
     }
 }

@@ -1,72 +1,28 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using HarmonyLib;
 
 namespace F5ForceSave
 {
+    // One user option covers three independent sold-item paths. A changed checkout
+    // method must not turn off loading, opening or the entry settings optimization.
     internal static class PerfCoordinator
     {
-        internal const int SoldLoad = 1, SoldCompact = 2, Options = 4, GridSlots = 8;
-        private const string Registry = "VVittgenstein.F5.perf.v1.registry";
-        private const string Role = F5ForceSaveMod.ModId;
-        private const string Other = "F5SnapshotSave";
-        private const string Plus = "F5SnapshotSave", Force = "F5ForceSave";
-        private const string HarmonyId = "mod." + Role;
-        private static readonly object Gate = typeof(GameGridInventory);
-        internal static readonly MethodInfo GridGetter = AccessTools.PropertyGetter(typeof(GameGridInventory), "childItems");
-        internal static readonly MethodInfo BaseGetter = AccessTools.PropertyGetter(typeof(GameInventory), "childItems");
+        internal const int Load = 1, SoldCompact = 2, Options = 4, Encode = 8, Open = 16, Sell = 32, Barter = 64, SnapshotFields = 128;
+        internal const int Sales = Sell | Barter, SoldLoad = Load | Open | Sales;
+        private const string Owner = "mod." + F5ForceSaveMod.ModId;
         private static int mainThread, effective;
-        // The loader discovers both entries before enabling them. Keep its live flag for
-        // hot grid calls occurring between enable callbacks and the next operation boundary.
-        private static LoadedMod observedPlus;
-        private static bool plusWasRunning;
-        private static volatile bool installing;
+        private static bool active;
+        private static volatile bool dirty;
         internal static bool Starting;
-        internal static long Epoch { get; private set; }
-        private static LoadedMod ownerRecord, providerRecord;
-        private static int registrationThread;
-        private static Dictionary<string, object> registry;
-        private static readonly MethodInfo Anchor = AccessTools.DeclaredMethod(typeof(PerfCoordinator), nameof(AnchorProbe));
-        private static readonly MethodInfo AnchorPrefix = AccessTools.DeclaredMethod(typeof(PerfCoordinator), nameof(ProbeMounted));
-        private static readonly MethodInfo LookupTarget = AccessTools.DeclaredMethod(typeof(EmporiumEntry), nameof(EmporiumEntry.GetItemFromSoldElement));
-        private static readonly MethodInfo UidGetter = AccessTools.PropertyGetter(typeof(GameItem), nameof(GameItem.uniqueId));
-        private static readonly MethodInfo Receipt = AccessTools.DeclaredMethod(typeof(PerfCoordinator), nameof(ReceiptTranspiler));
-        // Build 27316719 declares the base getter abstract. Only concrete methods have an executable wrapper.
-        private static readonly MethodInfo[] ObservedGetters = BaseGetter.IsAbstract
-            ? new[] { GridGetter, UidGetter } : new[] { GridGetter, BaseGetter, UidGetter };
-        internal static IEnumerable<CodeInstruction> ReceiptTranspiler(IEnumerable<CodeInstruction> instructions)
-        {
-            Interlocked.Increment(ref changed);
-            return instructions;
-        }
-
-        private static int changed, inspected, verified;
         internal static Func<bool> CompatibilityChanged = null;
-        private static Func<bool> providerChanged;
-        private static string electedRole;
-        private static bool getterClean, uidGetterClean;
-        internal static bool LookupMethodClean { get; private set; }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool AnchorProbe() { return false; }
-        private static bool ProbeMounted(bool __runOriginal, ref bool __result)
-        {
-            if (__runOriginal) __result = true;
-            return false;
-        }
-
-        private static Dictionary<string, object> Table()
-        {
-            if (registry != null) return registry;
-            var domain = AppDomain.CurrentDomain;
-            registry = domain.GetData(Registry) as Dictionary<string, object>;
-            if (registry == null) domain.SetData(Registry, registry = new Dictionary<string, object>(StringComparer.Ordinal));
-            return registry;
-        }
+        internal static bool IsProvider { get { return active; } }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int ResolveYieldMask(int enabledMask) { return 0; }
@@ -77,536 +33,298 @@ namespace F5ForceSave
             if (SaveSettings.PerformanceEnabled(SaveSettings.SoldLoadKey)) mask |= SoldLoad;
             if (SaveSettings.PerformanceEnabled(SaveSettings.SoldCompactKey)) mask |= SoldCompact;
             if (SaveSettings.PerformanceEnabled(SaveSettings.EntryOptionsKey)) mask |= Options;
-            if (SaveSettings.PerformanceEnabled(SaveSettings.GridSlotsKey)) mask |= GridSlots;
+            if (SaveSettings.PerformanceEnabled(SaveSettings.EncodeKey)) mask |= Encode;
+            if (SaveSettings.PerformanceEnabled(SaveSettings.CustomerFieldsKey)) mask |= SnapshotFields;
             return mask;
         }
 
-        private static int Provide()
+        // Only report paths the player requested. Rechecking on load, on a
+        // settings change or after a Harmony rebuild must not repeat the notice.
+        private static readonly HashSet<string> reported = new HashSet<string>();
+        internal static void Yield(int bits, string mod, string reason)
         {
-            int settings = Settings();
-            int resolved = settings & ~ResolveYieldMask(settings);
-            Table()[Role + ".watch"] = CompatibilityChanged;
-            return resolved;
-        }
-
-        internal static bool IsProvider
-        {
-            get
-            {
-                lock (Gate)
-                {
-                    var table = Table();
-                    try { Reconcile(table); return table.ContainsKey("owner") && Elected(table) == Role; }
-                    catch (Exception) { return false; }
-                }
-            }
-        }
-
-        private static bool Running(Dictionary<string, object> table, string id)
-        {
-            object startup;
-            return !table.ContainsKey(id + ".disabled") &&
-                (ModHelper.IsModRunning(id) || (table.TryGetValue(id + ".starting", out startup) && ((Func<bool>)startup)()));
-        }
-
-        private static string Elected(Dictionary<string, object> table)
-        {
-            object provider;
-            if (Running(table, Plus)) return table.TryGetValue(Plus, out provider) && provider is Func<int> ? Plus : null;
-            return Running(table, Force) && table.TryGetValue(Force, out provider) && provider is Func<int> ? Force : null;
-        }
-
-        internal static void Enable()
-        {
-            lock (Gate)
-            {
-                var t = Table();
-                registrationThread = Thread.CurrentThread.ManagedThreadId;
-                t.Remove(Role + ".disabled");
-                t[Role] = new Func<int>(Provide);
-                t[Role + ".assembly"] = typeof(PerfCoordinator).Assembly;
-                t[Role + ".starting"] = new Func<bool>(() => Starting);
-                t[Role + ".mount"] = new Action(Mount);
-                Refresh();
-            }
-        }
-
-        private static void Forget(Dictionary<string, object> table, string id)
-        {
-            table.Remove(id);
-            table.Remove(id + ".mount");
-            table.Remove(id + ".starting");
-            table.Remove(id + ".assembly");
-            table.Remove(id + ".watch");
-        }
-
-        private static void Retire(Dictionary<string, object> table)
-        {
-            var detach = (Func<bool>)table["detach"];
-            table["blocked"] = table["residue"];
-            table.Remove("owner");
-            table.Remove("refresh");
-            table.Remove("invalidate");
-            table.Remove("healthy");
-            table.Remove("detach");
-            table.Remove("residue");
-            if (detach()) table.Remove("blocked");
-        }
-
-        private static bool ReleasePhysical()
-        {
-            effective = 0;
-            getterClean = uidGetterClean = LookupMethodClean = false;
-            mainThread = 0;
-            electedRole = null;
-            providerChanged = null;
-            Epoch++;
-            return Detach(Hooks);
-        }
-
-        internal static void Disable()
-        {
-            lock (Gate)
-            {
-                var t = Table();
-                registrationThread = 0;
-                Forget(t, Role);
-                t[Role + ".disabled"] = true;
-                try { Refresh(); }
-                finally { t.Remove(Role + ".disabled"); }
-            }
-        }
-
-        private static void Reconcile(Dictionary<string, object> t)
-        {
-            if (t.ContainsKey("reconciling")) return;
-            t["reconciling"] = true;
-            try
-            {
-                foreach (string id in Roles)
-                {
-                    if (!t.ContainsKey(id)) continue;
-                    var record = ModLoader.Mods.Find(m => m?.Manifest?.ID == id);
-                    bool starting = ((Func<bool>)t[id + ".starting"])();
-                    if (!Running(t, id) || (!starting && (record == null || !ReferenceEquals(record.Assembly, t[id + ".assembly"]))))
-                        Forget(t, id);
-                }
-                object previous;
-                t.TryGetValue("owner", out previous);
-                if (previous != null && (!t.ContainsKey((string)previous) || !((Func<bool>)t["healthy"])()))
-                    Retire(t);
-                object refused;
-                if (t.TryGetValue("blocked", out refused) && !((Func<bool>)refused)()) t.Remove("blocked");
-                if (t.ContainsKey("owner") || t.ContainsKey("blocked")) return;
-                string first = Equals(previous, Role) ? Other : Role;
-                TryMount(t, first);
-                if (!t.ContainsKey("owner") && !t.ContainsKey("blocked")) TryMount(t, first == Role ? Other : Role);
-            }
-            finally { t.Remove("reconciling"); }
-        }
-        private static readonly string[] Roles = { Force, Plus };
-
-        private static void TryMount(Dictionary<string, object> t, string id)
-        {
-            object provider, mount;
-            if (t.TryGetValue(id, out provider) && provider is Func<int> && t.TryGetValue(id + ".mount", out mount))
-                ((Action)mount)();
-        }
-
-        internal static void Refresh()
-        {
-            lock (Gate)
-            {
-                var t = Table();
-                try
-                {
-                    Reconcile(t);
-                    object refresh;
-                    if (t.TryGetValue("refresh", out refresh)) ((Action)refresh)();
-                }
-                catch (Exception e)
-                {
-                    object invalidate;
-                    if (t.TryGetValue("invalidate", out invalidate)) ((Action)invalidate)();
-                    UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "performance refresh unavailable: " + e.Message);
-                }
-            }
-        }
-
-        private static void ReadSettings()
-        {
-            var table = Table();
-            try
-            {
-                // Publish only a generation for which every registration was inspected.
-                int revision = Volatile.Read(ref inspected);
-                string elected = Elected(table);
-                var mods = ModLoader.Mods;
-                var owner = mods.Find(m => m?.Manifest?.ID == Role);
-                var provider = elected == null ? null : mods.Find(m => m?.Manifest?.ID == elected);
-                var plus = mods.Find(m => m?.Manifest?.ID == Plus);
-                bool running = plus != null && plus.IsEnabled;
-                int mask = elected == null ? 0 : ((Func<int>)table[elected])();
-                bool gridClean = OnlyReceipt(GridGetter) && OnlyReceipt(BaseGetter);
-                bool uidClean = OnlyReceipt(UidGetter);
-                bool lookupClean = OnlyKnownHook(LookupTarget);
-                foreach (var hook in Hooks)
-                    if (!hook.Matched) mask &= ~hook.RequiredBy;
-                if (ownerRecord != owner || providerRecord != provider || observedPlus != plus || running != plusWasRunning ||
-                    elected != electedRole || effective != mask || LookupMethodClean != lookupClean || getterClean != gridClean || uidGetterClean != uidClean) Epoch++;
-                ownerRecord = owner;
-                providerRecord = provider;
-                observedPlus = plus;
-                plusWasRunning = running;
-                electedRole = elected;
-                effective = mask;
-                LookupMethodClean = lookupClean;
-                object watch;
-                providerChanged = elected != null && table.TryGetValue(elected + ".watch", out watch) ? watch as Func<bool> : null;
-                getterClean = gridClean;
-                uidGetterClean = uidClean;
-                Volatile.Write(ref verified, revision);
-            }
-            catch (Exception e)
-            {
-                Invalidate();
-                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "performance settings unavailable: " + e.Message);
-            }
-        }
-
-        private static void Invalidate()
-        {
-            if (effective != 0 || LookupMethodClean || getterClean || uidGetterClean) Epoch++;
-            getterClean = uidGetterClean = false;
-            effective = 0;
-            LookupMethodClean = false;
-        }
-
-        internal static bool Enabled(int bit)
-        {
-            int thread = Thread.CurrentThread.ManagedThreadId;
-            if (thread != registrationThread) return false;
-            if (mainThread == thread && AnchorProbe() && Volatile.Read(ref changed) == Volatile.Read(ref verified) &&
-                (Starting || (ownerRecord != null && ownerRecord.IsEnabled)) &&
-                (observedPlus != null && observedPlus.IsEnabled) == plusWasRunning &&
-                (providerRecord == null || providerRecord.IsEnabled || Starting) &&
-                (providerChanged == null || !providerChanged()))
-                return (effective & bit) != 0;
-            Refresh();
-            return mainThread == thread && Volatile.Read(ref changed) == Volatile.Read(ref verified) && (effective & bit) != 0;
-        }
-
-        private static bool Registered(MethodInfo target, MethodInfo patch)
-        {
-            return All(target).Any(p => p.owner == HarmonyId && p.PatchMethod == patch);
-        }
-        private static bool HasResidual()
-        {
-            return Hooks.Any(h => h.Target != null && All(h.Target).Any(h.Owns)) ||
-                ObservedGetters.Any(g => Registered(g, Receipt)) || Registered(Anchor, AnchorPrefix);
-        }
-
-        private static bool AllRegistered()
-        {
-            int revision = Volatile.Read(ref changed);
-            foreach (var hook in Hooks)
-            {
-                var installed = All(hook.Target).Where(hook.Owns).ToArray();
-                foreach (var expected in new[] { hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer })
-                    if (expected != null && installed.Count(p => p.PatchMethod == expected.method) != 1) return false;
-            }
-            if (!AnchorProbe() || All(Anchor).Count(p => p.owner == HarmonyId && p.PatchMethod == AnchorPrefix) != 1 ||
-                !ObservedGetters.All(g => All(g).Count(p => p.owner == HarmonyId && p.PatchMethod == Receipt) == 1)) return false;
-            Volatile.Write(ref inspected, revision);
-            return true;
-        }
-
-        internal static bool Begin(int bit)
-        {
-            if (Thread.CurrentThread.ManagedThreadId != registrationThread) return false;
-            Refresh();
-            return mainThread != 0 && Volatile.Read(ref changed) == Volatile.Read(ref verified) && (effective & bit) != 0;
+            if (bits == 0) return;
+            var paths = new List<string>();
+            if ((bits & Load) != 0) paths.Add("sold load");
+            if ((bits & Open) != 0) paths.Add("sold settlement");
+            if ((bits & Sell) != 0) paths.Add("sell multiple");
+            if ((bits & Barter) != 0) paths.Add("barter");
+            if ((bits & SoldCompact) != 0) paths.Add("compact sold saves");
+            if ((bits & Encode) != 0) paths.Add("inventory encoding");
+            if ((bits & Options) != 0) paths.Add("entry settings");
+            if ((bits & SnapshotFields) != 0) paths.Add("snapshot fields");
+            string message = "performance disabled [" + string.Join(", ", paths.ToArray()) +
+                "] mod=" + mod + " (" + reason + ")";
+            if (reported.Add(message)) UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + message);
         }
 
         private sealed class Hook
         {
-            internal readonly MethodInfo Target;
-            internal readonly int Token, Count;
-            internal readonly HarmonyMethod Prefix, Postfix, Transpiler, Finalizer;
+            private readonly Func<MethodInfo> resolve;
+            private readonly string name;
+            private readonly HarmonyMethod prefix, postfix, transpiler, finalizer;
+            internal readonly uint Expected;
             internal readonly int RequiredBy;
-            internal volatile bool Matched;
-            internal Hook(MethodInfo target, int token, int count, MethodInfo prefix = null, MethodInfo postfix = null,
-                MethodInfo transpiler = null, MethodInfo finalizer = null, bool lastPrefix = false, bool lastTranspiler = false,
-                int requiredBy = 0)
+            internal MethodInfo Target;
+            internal bool Installed, Matched, Failed;
+            internal readonly List<MethodInfo> Callbacks = new List<MethodInfo>();
+
+            internal Hook(int bits, string label, uint expected, Func<MethodInfo> target,
+                MethodInfo before = null, MethodInfo after = null, MethodInfo rewrite = null, MethodInfo finish = null)
             {
-                Target = target;
-                Token = token;
-                Count = count;
-                Prefix = Patch(prefix, lastPrefix);
-                Postfix = Patch(postfix, false);
-                Transpiler = Patch(transpiler ?? Receipt, lastTranspiler);
-                Finalizer = Patch(finalizer, false);
-                RequiredBy = requiredBy;
+                RequiredBy = bits;
+                name = label;
+                Expected = expected;
+                resolve = target;
+                prefix = Callback(before);
+                postfix = Callback(after);
+                transpiler = Callback(rewrite);
+                finalizer = Callback(finish);
             }
 
-            private static HarmonyMethod Patch(MethodInfo method, bool last)
+            internal void Fail(string reason)
+            {
+                if (Failed) return;
+                Failed = true;
+                dirty = true;
+                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "performance: " + name + " (" + reason + ")");
+            }
+
+            private HarmonyMethod Callback(MethodInfo method)
             {
                 if (method == null) return null;
-                var patch = new HarmonyMethod(method);
-                if (last) patch.priority = Priority.Last;
-                return patch;
+                Callbacks.Add(method);
+                return new HarmonyMethod(method) { priority = Priority.Last };
             }
 
-            internal bool Owns(Patch p)
+            internal bool Registered(int requested)
             {
-                return p.owner == HarmonyId && (p.PatchMethod == Prefix?.method || p.PatchMethod == Postfix?.method ||
-                    p.PatchMethod == Transpiler?.method || p.PatchMethod == Finalizer?.method);
+                if (!Installed || Failed) return false;
+                // A dependency without a patch has already passed the original
+                // IL check. Other mods may observe or extend it independently.
+                if (Callbacks.Count == 0) return true;
+                var info = Harmony.GetPatchInfo(Target);
+                if (info == null || !Present(info.Prefixes, prefix) || !Present(info.Postfixes, postfix) ||
+                    !Present(info.Transpilers, transpiler) || !Present(info.Finalizers, finalizer))
+                {
+                    Yield(requested & RequiredBy, "unknown", name + " missing F5 patch");
+                    return false;
+                }
+                if (Matched) return true;
+
+                // Inspect the published chain here, after Harmony finished rebuilding
+                // the wrapper. During a transpiler call it can still show the old owners.
+                var owners = info.Transpilers.Where(p => p.owner != Owner)
+                    .Select(p => ModLoader.ModIdOfAssembly(p.PatchMethod.Module.Assembly) ?? p.owner)
+                    .Distinct().OrderBy(id => id, StringComparer.Ordinal).ToArray();
+                Yield(requested & RequiredBy, owners.Length == 0 ? "unknown" : string.Join(", ", owners),
+                    name + " changed call site" + (owners.Length > 1 ? ", transpiler candidates" : ""));
+                return false;
+            }
+
+            private static bool Present(IEnumerable<Patch> patches, HarmonyMethod expected)
+            {
+                return expected == null || patches.Count(p => p.owner == Owner && p.PatchMethod == expected.method) == 1;
+            }
+
+            internal void Install(Harmony harmony)
+            {
+                if (Failed || Installed) return;
+                try
+                {
+                    Target = resolve();
+                    if (Target == null) throw new MissingMethodException(name);
+                    uint actual = Signature(Target);
+                    if (actual != Expected) throw new InvalidOperationException("game IL " + actual + ", expected " + Expected);
+                    Matched = true;
+                    if (Callbacks.Count != 0)
+                    {
+                        if (transpiler != null) Matched = false;
+                        harmony.Patch(Target, prefix, postfix, transpiler, finalizer);
+                    }
+                    Installed = true;
+                }
+                catch (Exception ex)
+                {
+                    Fail(ex.Message);
+                    Remove(harmony);
+                }
+            }
+
+            internal void Remove(Harmony harmony)
+            {
+                Installed = Matched = false;
+                for (int i = Callbacks.Count - 1; i >= 0; i--)
+                {
+                    try { harmony.Unpatch(Target, Callbacks[i]); }
+                    catch (Exception ex) { Fail(ex.Message); }
+                }
             }
         }
 
-        private static readonly Hook[] Hooks =
-        {
-            new Hook(AccessTools.DeclaredMethod(typeof(PlayerStore), "EncodeSaveItem"), 100670644, 22,
-                prefix: AccessTools.DeclaredMethod(typeof(SoldEncoding), "Prefix"),
-                postfix: AccessTools.DeclaredMethod(typeof(SoldEncoding), "Postfix")),
-            new Hook(AccessTools.DeclaredMethod(typeof(PlayerStore), "DecodeSaveItem"), 100670651, 260,
-                prefix: AccessTools.DeclaredMethod(typeof(LoadPatch), "Prefix"),
-                finalizer: AccessTools.DeclaredMethod(typeof(LoadPatch), "Finalizer")),
-            new Hook(AccessTools.DeclaredMethod(typeof(SaveManager), "DecodeNodes"), 100679666, 13,
-                prefix: AccessTools.DeclaredMethod(typeof(DecodePatch), "Prefix"),
-                postfix: AccessTools.DeclaredMethod(typeof(DecodePatch), "Postfix"),
-                finalizer: AccessTools.DeclaredMethod(typeof(DecodePatch), "Finalizer")),
-            new Hook(AccessTools.DeclaredMethod(typeof(GameItem), "ValidateShapeState"), 100677126, 75,
-                requiredBy: SoldLoad, transpiler: AccessTools.DeclaredMethod(typeof(SoldIL), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "UncheckedAccept"), 100676538, 90,
-                requiredBy: SoldLoad,
-                transpiler: AccessTools.DeclaredMethod(typeof(AcceptPatch), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "Expel"), 100676539, 106,
-                requiredBy: SoldLoad,
-                transpiler: AccessTools.DeclaredMethod(typeof(ExpelPatch), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(PlayerStore), "OnItemsSold"), 100670784, 38,
-                prefix: AccessTools.DeclaredMethod(typeof(BulkPatch), "Prefix"),
-                finalizer: AccessTools.DeclaredMethod(typeof(BulkPatch), "Finalizer")),
-            new Hook(AccessTools.DeclaredMethod(typeof(SoldItem), "HandleSoldItem"), 100672584, 160,
-                prefix: AccessTools.DeclaredMethod(typeof(OpenPatch), "Prefix"),
-                requiredBy: SoldLoad,
-                transpiler: AccessTools.DeclaredMethod(typeof(OpenPatch), "Transpiler"),
-                finalizer: AccessTools.DeclaredMethod(typeof(OpenPatch), "Finalizer"),
-                lastPrefix: true),
-            new Hook(AccessTools.DeclaredMethod(typeof(EmporiumEntry), "GetItemFromSoldElement"), 100679259, 33,
-                requiredBy: SoldLoad,
-                transpiler: AccessTools.DeclaredMethod(typeof(LookupPatch), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "GetIncompleteItemInventorySlot"), 100676536, 18,
-                requiredBy: SoldLoad,
-                transpiler: AccessTools.DeclaredMethod(typeof(GridSlotsHook), "Transpiler"),
-                lastTranspiler: true),
-            new Hook(AccessTools.DeclaredMethod(typeof(GameGridInventory), "get_children"), 100676479, 4,
-                requiredBy: GridSlots,
-                transpiler: AccessTools.DeclaredMethod(typeof(GridChildren), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(EmporiumEntry), "Start"), 100679183, 978,
-                requiredBy: Options,
-                transpiler: AccessTools.DeclaredMethod(typeof(EntryOptionsCall), "Transpiler")),
-            new Hook(AccessTools.DeclaredMethod(typeof(EmporiumOption), "ApplySetting"), 100670366, 241,
-                prefix: AccessTools.DeclaredMethod(typeof(ApplyOptionsHook), "Prefix"),
-                requiredBy: Options,
-                transpiler: AccessTools.DeclaredMethod(typeof(ApplyOptionsHook), "Transpiler"),
-                finalizer: AccessTools.DeclaredMethod(typeof(ApplyOptionsHook), "Finalizer")),
-            new Hook(AccessTools.DeclaredMethod(typeof(KeyBindHelper), "Save"), 100667179, 25,
-                prefix: AccessTools.DeclaredMethod(typeof(SaveBindingsHook), "Prefix"),
-                requiredBy: Options,
-                transpiler: AccessTools.DeclaredMethod(typeof(SaveBindingsHook), "Transpiler"),
-                finalizer: AccessTools.DeclaredMethod(typeof(SaveBindingsHook), "Finalizer")),
+        private static readonly Hook[] Hooks = {
+            new Hook(Encode | SoldCompact, "PlayerStore.EncodeSaveItem", 3246365761u,
+                () => AccessTools.DeclaredMethod(typeof(PlayerStore), "EncodeSaveItem", new[] { typeof(string), typeof(PixelElement), typeof(PixelWindow) }),
+                before: AccessTools.DeclaredMethod(typeof(SoldEncoding), "Prefix"),
+                rewrite: AccessTools.DeclaredMethod(typeof(SoldEncoding), "Transpiler"),
+                finish: AccessTools.DeclaredMethod(typeof(SoldEncoding), "Finalizer")),
+            new Hook(Encode | SoldCompact, "SaveManager.EncodeNodes", 2555964537u,
+                () => AccessTools.DeclaredMethod(typeof(SaveManager), "EncodeNodes", new[] { typeof(GraphNodeStorage) })),
+            new Hook(Encode | SoldCompact, "SaveManager.EncodeNode", 2521822014u,
+                () => AccessTools.DeclaredMethod(typeof(SaveManager), "EncodeNode", new[] { typeof(GameItem) })),
+            new Hook(Encode, "PixelWindow.set_childElement", 798313884u,
+                () => AccessTools.DeclaredMethod(typeof(PixelWindow), "set_childElement", new[] { typeof(PixelElement) })),
+            new Hook(Encode, "PixelWindow.ChildStorage", 3304959887u,
+                () => AccessTools.DeclaredMethod(typeof(PixelWindow), "ChildStorage", Type.EmptyTypes)),
+            new Hook(SoldCompact, "SaveItemNode.OnBeforeSerialize", 1002002045u,
+                () => AccessTools.DeclaredMethod(typeof(SaveItemNode), "OnBeforeSerialize", Type.EmptyTypes)),
+            new Hook(SoldCompact, "SaveItemNode.OnAfterDeserialize", 2706423382u,
+                () => AccessTools.DeclaredMethod(typeof(SaveItemNode), "OnAfterDeserialize", Type.EmptyTypes)),
+            new Hook(Load, "PlayerStore.DecodeSaveItem", 2198655066u,
+                () => AccessTools.DeclaredMethod(typeof(PlayerStore), "DecodeSaveItem", new[] { typeof(string), typeof(GameInventory) }),
+                before: AccessTools.DeclaredMethod(typeof(LoadPatch), "Prefix"),
+                finish: AccessTools.DeclaredMethod(typeof(LoadPatch), "Finalizer")),
+            new Hook(Load, "SaveManager.DecodeNodes", 2377353501u,
+                () => AccessTools.DeclaredMethod(typeof(SaveManager), "DecodeNodes", new[] { typeof(List<SaveItemNode>) }),
+                before: AccessTools.DeclaredMethod(typeof(DecodePatch), "Prefix"),
+                after: AccessTools.DeclaredMethod(typeof(DecodePatch), "Postfix"),
+                finish: AccessTools.DeclaredMethod(typeof(DecodePatch), "Finalizer")),
+            new Hook(Load, "SaveManager.DecodeNodesInternal", 2605536497u,
+                () => AccessTools.DeclaredMethod(typeof(SaveManager), "DecodeNodesInternal", new[] { typeof(List<SaveItemNode>) })),
+            new Hook(Load | Sales, "GameGridInventory.Validate", 1842066029u,
+                () => AccessTools.DeclaredMethod(typeof(GameGridInventory), "Validate", Type.EmptyTypes)),
+            new Hook(Load | Sales, "GameGridInventory.UncheckedAccept", 202635595u,
+                () => AccessTools.DeclaredMethod(typeof(GameGridInventory), "UncheckedAccept", new[] { typeof(GameItem) })),
+            new Hook(Load | Sales, "GameItem.ValidateShapeState", 3741083436u,
+                () => AccessTools.DeclaredMethod(typeof(GameItem), "ValidateShapeState", Type.EmptyTypes),
+                rewrite: AccessTools.DeclaredMethod(typeof(ShapePatch), "Transpiler")),
+            new Hook(Load | Open, "GameGridInventory.Expel", 4088086371u,
+                () => AccessTools.DeclaredMethod(typeof(GameGridInventory), "Expel", new[] { typeof(GameItem) }),
+                rewrite: AccessTools.DeclaredMethod(typeof(ExpelPatch), "Transpiler")),
+            new Hook(Sell, "NegociationUIManager.SellMultiple", 365852364u,
+                () => AccessTools.DeclaredMethod(typeof(NegociationUIManager), "SellMultiple", new[] { typeof(List<GameItem>), typeof(bool) }),
+                before: AccessTools.DeclaredMethod(typeof(BulkPatch), "Prefix"),
+                finish: AccessTools.DeclaredMethod(typeof(BulkPatch), "Finalizer")),
+            new Hook(Barter, "PlayerStore.OnItemsSold", 819614373u,
+                () => AccessTools.DeclaredMethod(typeof(PlayerStore), "OnItemsSold", new[] { typeof(List<GameItem>) }),
+                before: AccessTools.DeclaredMethod(typeof(BulkPatch), "Prefix"),
+                finish: AccessTools.DeclaredMethod(typeof(BulkPatch), "Finalizer")),
+            new Hook(Open, "SoldItem.HandleSoldItem", 1653075611u,
+                () => AccessTools.DeclaredMethod(typeof(SoldItem), "HandleSoldItem", Type.EmptyTypes),
+                before: AccessTools.DeclaredMethod(typeof(OpenPatch), "Prefix"),
+                rewrite: AccessTools.DeclaredMethod(typeof(OpenPatch), "Transpiler"),
+                finish: AccessTools.DeclaredMethod(typeof(OpenPatch), "Finalizer")),
+            new Hook(Open, "EmporiumEntry.GetItemFromSoldElement", 3598532674u,
+                () => AccessTools.DeclaredMethod(typeof(EmporiumEntry), "GetItemFromSoldElement", new[] { typeof(int) }),
+                rewrite: AccessTools.DeclaredMethod(typeof(LookupPatch), "Transpiler")),
+            new Hook(Open, "GameGridInventory.get_childItems", 3227288954u,
+                () => AccessTools.DeclaredMethod(typeof(GameGridInventory), "get_childItems", Type.EmptyTypes)),
+            new Hook(Open, "GameItem.get_uniqueId", 560107621u,
+                () => AccessTools.DeclaredMethod(typeof(GameItem), "get_uniqueId", Type.EmptyTypes)),
+            new Hook(Options, "EmporiumEntry.Start", 2870541740u,
+                () => AccessTools.DeclaredMethod(typeof(EmporiumEntry), "Start", Type.EmptyTypes),
+                rewrite: AccessTools.DeclaredMethod(typeof(EntryOptionsCall), "Transpiler")),
+            new Hook(Options, "EmporiumOption.ApplySetting", 3939756180u,
+                () => AccessTools.DeclaredMethod(typeof(EmporiumOption), "ApplySetting", new[] { typeof(bool) }),
+                rewrite: AccessTools.DeclaredMethod(typeof(ApplyOptionsHook), "Transpiler")),
+            new Hook(Options, "KeyBindHelper.Save", 431393349u,
+                () => AccessTools.DeclaredMethod(typeof(KeyBindHelper), "Save", Type.EmptyTypes),
+                rewrite: AccessTools.DeclaredMethod(typeof(SaveBindingsHook), "Transpiler"))
         };
 
-        private static IEnumerable<Patch> All(MethodBase method)
+        private static string TypeName(Type type)
         {
-            var patches = Harmony.GetPatchInfo(method);
-            return patches == null ? Enumerable.Empty<Patch>() :
-                patches.Prefixes.Concat(patches.Postfixes).Concat(patches.Transpilers).Concat(patches.Finalizers);
+            return type.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal) ? "closure" : type.Name;
         }
 
-        private static bool HasForeignOwner(MethodBase method)
+        // FNV-1a over stable IL names, calls, branch destinations and literals.
+        // Use instruction indices for jumps, independent of short/long branch encoding.
+        private static uint Signature(MethodInfo target)
         {
-            var patches = Harmony.GetPatchInfo(method);
-            return patches != null && patches.Owners.Any(owner => owner != HarmonyId);
+            var code = PatchProcessor.GetOriginalInstructions(target);
+            var labels = new Dictionary<Label, int>();
+            for (int i = 0; i < code.Count; ++i)
+                foreach (var label in code[i].labels) labels[label] = i;
+            uint hash = 2166136261u;
+            foreach (var op in code)
+            {
+                string name = op.opcode.Name, value = "";
+                if (op.operand is Label dest)
+                {
+                    if (op.opcode.OperandType == OperandType.ShortInlineBrTarget) name = name.Substring(0, name.Length - 2);
+                    value = labels[dest].ToString(CultureInfo.InvariantCulture);
+                }
+                else if (op.operand is Label[] targets) value = string.Join(",", targets.Select(t => labels[t]));
+                else if (op.operand is Type type) value = TypeName(type);
+                else if (op.operand is MemberInfo member)
+                {
+                    value = TypeName(member.DeclaringType) + "." + member.Name;
+                    if (member is MethodBase method) value += "/" + method.GetParameters().Length;
+                }
+                else if (op.operand is string || name.StartsWith("ldc.i", StringComparison.Ordinal))
+                    value = System.Convert.ToString(op.operand, CultureInfo.InvariantCulture);
+                foreach (char c in name + ":" + value + "|") hash = unchecked((hash ^ c) * 16777619);
+            }
+            return hash;
         }
 
-        internal static bool OnlyKnownHook(MethodBase target)
-        {
-            if (HasForeignOwner(target)) return false;
-            var hook = Hooks.FirstOrDefault(h => h.Target == target);
-            return All(target).All(p => hook != null && hook.Owns(p));
-        }
-
-        private static bool OnlyReceipt(MethodBase method)
-        {
-            return !HasForeignOwner(method) && All(method).All(p => p.owner == HarmonyId && p.PatchMethod == Receipt);
-        }
-
-        private static bool GetterStateCurrent()
-        {
-            if (Thread.CurrentThread.ManagedThreadId != registrationThread) return false;
-            if (Volatile.Read(ref changed) == Volatile.Read(ref verified)) return mainThread != 0;
-            Refresh();
-            return mainThread != 0 && Volatile.Read(ref changed) == Volatile.Read(ref verified);
-        }
-
-        internal static bool NoForeignGetter() { return GetterStateCurrent() && getterClean; }
-        internal static bool NoForeignUidGetter() { return GetterStateCurrent() && uidGetterClean; }
-
+        // Harmony may rebuild a method after a second mod patches it. Check the actual input again.
         internal static IEnumerable<CodeInstruction> Convert(MethodBase original, IEnumerable<CodeInstruction> instructions,
             Func<List<CodeInstruction>, IEnumerable<CodeInstruction>> transform)
         {
-            var hook = Hooks.Single(h => h.Target == original);
+            var hook = Hooks.First(h => h.Target == original);
+            var input = instructions.ToList();
             hook.Matched = false;
-            var input = ReceiptTranspiler(instructions).ToList();
-            var output = transform(input.Select(op => new CodeInstruction(op)).ToList());
-            if (output == null) return ShapeMiss(original, input);
+            dirty = true;
+            if (hook.Failed) return input;
+            var output = transform(input.Select(c => new CodeInstruction(c)).ToList());
+            // Keep the matcher registered on a miss. A later rebuild (e.g.
+            // removing the overlapping mod) can restore this path without restarting.
+            if (output == null) return input;
             hook.Matched = true;
-            Interlocked.Increment(ref changed);
             return output;
         }
 
-        private static List<CodeInstruction> ShapeMiss(MethodBase target, List<CodeInstruction> input)
+        internal static void Enable()
         {
-            Interlocked.Increment(ref changed);
-            UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "performance IL mismatch in " + target.DeclaringType.Name + "." + target.Name);
-            return input;
+            if (active) return;
+            mainThread = Thread.CurrentThread.ManagedThreadId;
+            var harmony = new Harmony(Owner);
+            foreach (var hook in Hooks) hook.Install(harmony);
+            active = true;
+            Refresh();
         }
 
-#if BENCHMARK
-        internal static bool BenchmarkMounted { get { return AnchorProbe(); } }
-        internal static int MeasuredTargets(bool mounted)
+        internal static void Disable()
         {
-            int n = 0;
-            foreach (var hook in Hooks)
-            {
-                bool present = false;
-                foreach (var registration in All(hook.Target))
-                {
-                    if (registration.owner != "mod." + Force && registration.owner != "mod." + Plus) continue;
-                    var method = registration.PatchMethod;
-                    var type = method.DeclaringType;
-                    if (type == null || registration.owner != "mod." + type.Namespace) continue;
-                    var entries = new[] { hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer };
-                    if (!entries.Any(p => p != null && p.method.Name == method.Name && p.method.DeclaringType.Name == type.Name)) continue;
-                    if (!mounted || !hook.Owns(registration)) throw new InvalidOperationException("unexpected product hook on " + hook.Target.Name);
-                    present = true;
-                }
-                if (present) n++;
-            }
-            foreach (var getter in new[] { GridGetter, BaseGetter, UidGetter })
-            {
-                var receipts = All(getter).Where(p => (p.owner == "mod." + Force || p.owner == "mod." + Plus) &&
-                    p.PatchMethod.Name == nameof(ReceiptTranspiler)).ToArray();
-                int expected = mounted && !getter.IsAbstract ? 1 : 0;
-                if (receipts.Length != expected || receipts.Any(p => p.owner != HarmonyId || p.PatchMethod != Receipt))
-                    throw new InvalidOperationException("benchmark getter registrations differ on " + getter.Name);
-            }
-            if (mounted ? !AllRegistered() || n != Hooks.Length : n != 0 || HasResidual())
-                throw new InvalidOperationException("benchmark product registrations differ from requested mode");
-            return n;
-        }
-#endif
-
-        private static bool Detach(IEnumerable<Hook> attempted)
-        {
-            var harmony = new Harmony(HarmonyId);
-            bool clean = true;
-            clean &= Remove(harmony, Anchor, p => p.PatchMethod == AnchorPrefix);
-            foreach (var hook in attempted.Reverse())
-                if (hook.Target != null) clean &= Remove(harmony, hook.Target, hook.Owns);
-            foreach (var getter in ObservedGetters.Reverse())
-                clean &= Remove(harmony, getter, p => p.PatchMethod == Receipt);
-            return clean && !HasResidual();
+            active = false;
+            effective = 0;
+            CompatibilityChanged = null;
+            var harmony = new Harmony(Owner);
+            foreach (var hook in Hooks.Reverse()) hook.Remove(harmony);
         }
 
-        private static bool Remove(Harmony harmony, MethodInfo target, Func<Patch, bool> allowed)
+        internal static void Refresh()
         {
+            if (!active) return;
+            dirty = false;
+            effective = 0;
             try
             {
-                // Each removal rebuilds the wrapper. Remove consumers of prefix state before their prefix.
-                var callbacks = All(target).Reverse().Where(p => p.owner == HarmonyId && allowed(p))
-                    .Select(p => p.PatchMethod).Distinct().ToArray();
-                foreach (var callback in callbacks)
-                {
-                    var same = All(target).Where(p => p.PatchMethod == callback).ToArray();
-                    if (same.Any(p => p.owner == HarmonyId) && same.All(p => p.owner == HarmonyId))
-                        harmony.Unpatch(target, callback);
-                }
-                return !All(target).Any(p => p.owner == HarmonyId && allowed(p));
+                int mask = Settings();
+                mask &= ~ResolveYieldMask(mask);
+                foreach (var hook in Hooks)
+                    if ((mask & hook.RequiredBy) != 0 && !hook.Registered(mask)) mask &= ~hook.RequiredBy;
+                effective = mask;
             }
-            catch (Exception e)
-            {
-                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "removing performance hook on " + target.Name + ": " + e.Message);
-                return false;
-            }
+            catch (Exception e) { UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "performance settings: " + e.Message); }
         }
 
-        private static bool RetryDetach()
+        internal static bool Enabled(int bit)
         {
-            return HasResidual() && !Detach(Hooks);
-        }
-
-        private static void Mount()
-        {
-            var table = Table();
-            if (table.ContainsKey("owner") || table.ContainsKey("blocked") || installing) return;
-            if (HasResidual())
-            {
-                table["blocked"] = new Func<bool>(RetryDetach);
-                return;
-            }
-            installing = true;
-            var attempted = new List<Hook>();
-            try
-            {
-                // Exact module and per-method identity plus decoded IL shape for Steam build 27316719.
-                var module = new Guid("9b338c6b-82bc-46db-a458-3c72e76e2590");
-                foreach (var hook in Hooks)
-                    if (hook.Target == null || hook.Target.Module.ModuleVersionId != module ||
-                        hook.Target.MetadataToken != hook.Token || PatchProcessor.GetOriginalInstructions(hook.Target).Count != hook.Count)
-                        throw new InvalidOperationException("unsupported game IL for " + hook.Token.ToString());
-                if (GridGetter.Module.ModuleVersionId != module || GridGetter.MetadataToken != 100676480 ||
-                    BaseGetter.MetadataToken != 100676646 || !BaseGetter.IsAbstract ||
-                    UidGetter.MetadataToken != 100676982 || PatchProcessor.GetOriginalInstructions(UidGetter).Count != 3)
-                    throw new InvalidOperationException("unsupported inventory or UID getters");
-                var harmony = new Harmony(HarmonyId);
-                foreach (var getter in ObservedGetters)
-                    harmony.Patch(getter, transpiler: new HarmonyMethod(Receipt));
-                foreach (var hook in Hooks)
-                {
-                    if (All(hook.Target).Any(hook.Owns))
-                    {
-                        table["blocked"] = new Func<bool>(RetryDetach);
-                        throw new InvalidOperationException("unexpected existing performance hook on " + hook.Target.Name);
-                    }
-                    attempted.Add(hook);
-                    harmony.Patch(hook.Target, hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer);
-                    var expected = new[] { hook.Prefix, hook.Postfix, hook.Transpiler, hook.Finalizer }.Where(p => p != null);
-                    var actual = All(hook.Target).Where(hook.Owns).ToArray();
-                    if (expected.Any(h => actual.Count(p => p.PatchMethod == h.method) != 1))
-                        throw new InvalidOperationException("incomplete registration on " + hook.Target.Name);
-                }
-                harmony.Patch(Anchor, prefix: new HarmonyMethod(AnchorPrefix));
-                if (!AllRegistered()) throw new InvalidOperationException("incomplete performance registration");
-                mainThread = Thread.CurrentThread.ManagedThreadId;
-                table["owner"] = Role;
-                table["refresh"] = new Action(ReadSettings);
-                table["invalidate"] = new Action(Invalidate);
-                table["healthy"] = new Func<bool>(AllRegistered);
-                table["detach"] = new Func<bool>(ReleasePhysical);
-                table["residue"] = new Func<bool>(RetryDetach);
-                ReadSettings();
-            }
-            catch (Exception e)
-            {
-                effective = 0;
-                table["blocked"] = new Func<bool>(RetryDetach);
-                if (Detach(attempted)) table.Remove("blocked");
-                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "performance hooks unavailable: " + e);
-            }
-            finally { installing = false; }
+            if (!active || Thread.CurrentThread.ManagedThreadId != mainThread || (!Starting && !F5ForceSaveMod.ListenerActive)) return false;
+            if (dirty || (CompatibilityChanged != null && CompatibilityChanged())) Refresh();
+            return (effective & bit) != 0;
         }
     }
 }

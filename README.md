@@ -26,17 +26,17 @@ Each Steam account counts once for each of the seven mods it subscribes to. 七�
 
 **Maintainer / 维护者** [VVittgenstein](https://github.com/VVittgenstein) (GitHub) · [Dwqadad123](https://steamcommunity.com/profiles/76561199674191923/myworkshopfiles/?appid=4348910) (Steam) · [Commit history / 提交记录](https://github.com/VVittgenstein/ProbablyStolenModding/commits/main/) · [Report an issue / 问题反馈](https://github.com/VVittgenstein/ProbablyStolenModding/issues)
 
-2026-12-16 · [Gunsmith Expansion 0.8.9](https://github.com/VVittgenstein/ProbablyStolenModding/tree/main/GunsmithExpansion) · [Right-click modification, Lincoln quests and Spanish support / 右键改装、林肯任务与西班牙语支持](https://steamcommunity.com/sharedfiles/filedetails/changelog/3833272785)
+2026-12-26 · [F5 Quick Save 2.0.0](F5ForceSave/) · [Customer snapshots for game 1.0.2, no permissions required / 适配游戏 1.0.2，整合顾客快照，不再需要权限](https://steamcommunity.com/sharedfiles/filedetails/changelog/3828962908)
 
 | Project | Version | Function | Steam Workshop | Nexus Mods | VirusTotal |
 |---|---|---|---|---|---|
-| [F5ForceSave](F5ForceSave/) | 1.9.5 | F5 quick save / F5 存档 | [3828962908](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | [1577](https://www.nexusmods.com/probablystolen/mods/1577) | [0/65 (v1.9.5)](https://www.virustotal.com/gui/file/77c8b10963ae3e2f8fd5a9645f1ae184c5f2bc63441f02c17a99ef72a4d408ec) |
-| [F5SnapshotSave](F5SnapshotSave/) | 0.9.2 | F5 quick save with more runtime state / F5 存档加强版 | [3831061477](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477) | [1578](https://www.nexusmods.com/probablystolen/mods/1578) | [0/67 (v0.9.2)](https://www.virustotal.com/gui/file/75ffd254e8339fdf476e76fc9c68a529ef41d6a3101c10d219417a6e31b03704) |
-| [GunsmithExpansion](GunsmithExpansion/) | 0.8.11 | Gunsmith expansion / 枪匠拓展 | [3833272785](https://steamcommunity.com/sharedfiles/filedetails/?id=3833272785) | [1575](https://www.nexusmods.com/probablystolen/mods/1575) | [0/68 (v0.8.11)](https://www.virustotal.com/gui/file/3cc471c8e6a38cc4205c108c7a3a3a3a901647cfc6595fe3f749238c48117f0a) |
+| [F5ForceSave](F5ForceSave/) | 2.0.0 | Quick saves with optional customer snapshots / F5 存档，可开启顾客快照 | [3828962908](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | [1577](https://www.nexusmods.com/probablystolen/mods/1577) | [0/67 (v2.0.0)](https://www.virustotal.com/gui/file/f45b63b26c9808f30b45c41226083064b0ba15dcf509616af38e23fb15dc5a7a) |
+| [F5SnapshotSave](F5SnapshotSave/) | 1.0.0 | F5 Quick Save Plus has merged into F5 Quick Save 2.0.0. This version only shows the merger notice. / F5 存档加强版已并入 F5 存档 2.0.0，本版仅显示合并提醒 | [3831061477](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477) | [1578](https://www.nexusmods.com/probablystolen/mods/1578) | [0/67 (v1.0.0)](https://www.virustotal.com/gui/file/b6e3c846ac9d44f9d9bc5919153012043640a1c2e8180437230c32f80fa24331) |
+| [GunsmithExpansion](GunsmithExpansion/) | 0.8.12 | Gunsmith Expansion with support for customer snapshots in F5 Quick Save 2.0.0 / 枪匠拓展，支持 F5 存档 2.0.0 的顾客快照 | [3833272785](https://steamcommunity.com/sharedfiles/filedetails/?id=3833272785) | [1575](https://www.nexusmods.com/probablystolen/mods/1575) | [0/67 (v0.8.12)](https://www.virustotal.com/gui/file/6837e38970072596523e04c7b81dc405f42e841cdaae1c67386bdf52716c513a) |
 | [GunsmithExpansion2077](GunsmithExpansion2077/) | 0.7.3 | Four additional guns for Gunsmith Expansion / 枪匠拓展 2077 附加包 | [3836151420](https://steamcommunity.com/sharedfiles/filedetails/?id=3836151420) | [1576](https://www.nexusmods.com/probablystolen/mods/1576) | [0/66 (v0.7.3)](https://www.virustotal.com/gui/file/0ce79d48150f0fb91caafca75cef28e22c272c1958bf5c2a57943969f317fb99) |
-| [KeptShotgun](KeptShotgun/) | 1.2.0 | Armed robbery and intimidation / 持枪抢劫与威胁议价 | [3830273949](https://steamcommunity.com/sharedfiles/filedetails/?id=3830273949) | [1580](https://www.nexusmods.com/probablystolen/mods/1580) | [0/55 (v1.2.0)](https://www.virustotal.com/gui/file/9a96886e47ce26364ec8e3ce5e590265d9fb3a5a44dc391c482958afba662f7f) |
+| [KeptShotgun](KeptShotgun/) | 1.2.1 | Armed robbery and intimidation with support for customer snapshots in F5 Quick Save 2.0.0 / 持枪抢劫与威胁议价，支持 F5 存档 2.0.0 的顾客快照 | [3830273949](https://steamcommunity.com/sharedfiles/filedetails/?id=3830273949) | [1580](https://www.nexusmods.com/probablystolen/mods/1580) | [0/68 (v1.2.1)](https://www.virustotal.com/gui/file/71faf8a0661cd338683a7faa922f001d115135256be5c378ddc5f66d3a03f915) |
 | [MentorNoteAutoFile](MentorNoteAutoFile/) | 1.1.1 | Automatically file mentor notes / 导师笔记自动收进手册 | [3828962954](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962954) | [1581](https://www.nexusmods.com/probablystolen/mods/1581) | [0/66 (v1.1.1)](https://www.virustotal.com/gui/file/ec36948f9a404fb919dd6b253f55eb73110244f73c27b22f64c5f75f9d8b3cb2) |
-| [Moneylending](Moneylending/) | 1.6.0 | Moneylending / 放贷 | [3830603988](https://steamcommunity.com/sharedfiles/filedetails/?id=3830603988) | [1579](https://www.nexusmods.com/probablystolen/mods/1579) | [0/66 (v1.6.0)](https://www.virustotal.com/gui/file/94003c18a7509a38b82c73b4cc49d2d9d2142f0937e155eab58b0afbafe58e5a) |
+| [Moneylending](Moneylending/) | 1.6.1 | Moneylending with support for customer snapshots in F5 Quick Save 2.0.0 / 放贷，支持 F5 存档 2.0.0 的顾客快照 | [3830603988](https://steamcommunity.com/sharedfiles/filedetails/?id=3830603988) | [1579](https://www.nexusmods.com/probablystolen/mods/1579) | [0/62 (v1.6.1)](https://www.virustotal.com/gui/file/447e90b6512932f1be3a98ab13bb77e3a06445e425cd0ddb80c5d8498f9fc0ed) |
 
 Each VirusTotal link in the table points to the VirusTotal scan report for the corresponding published mod package (identified by its SHA-256 hash).
 
@@ -60,9 +60,9 @@ This grant excludes code contributed to the two F5 mods through [PR #1](https://
 
 ## Build / 构建
 
-Validated with Windows, PowerShell 7, .NET SDK 9.0.318, and the rev13 game build 26525552. The scripts use the installed SDK's C# compiler, target the game's Mono assemblies, and restore no NuGet packages.
+The build scripts use the C# compiler from the installed .NET SDK, target the game's Mono assemblies and restore no NuGet packages. The five updated mods were tested on game version 1.0.2.2.
 
-已验证环境为 Windows、PowerShell 7、.NET SDK 9.0.318、游戏 rev13（Steam build 26525552）。脚本调用 .NET SDK 的 C# 编译器，引用游戏的 Mono 程序集，无需还原 NuGet 包。
+构建脚本使用本机 .NET SDK 的 C# 编译器，引用游戏的 Mono 程序集，无需还原 NuGet 包。本次更新的五个 Mod 已在游戏 1.0.2.2 中测试。
 
 Run from the repository root, replacing the game path with yours:
 
@@ -84,9 +84,17 @@ To build one mod, use its own script and specify an output directory:
 pwsh -File ./GunsmithExpansion/build.ps1 -GameDir 'E:\SteamLibrary\steamapps\common\Probably Stolen' -OutDir 'C:\Temp\GunsmithExpansion'
 ```
 
-The individual scripts default to installing into `<GameDir>/Mods/<ModID>` if `OutDir` is omitted. Close the game before installing. Use one installed copy of each Mod ID. GunsmithExpansion2077 requires GunsmithExpansion; choose either F5ForceSave or F5SnapshotSave for use in game.
+The individual scripts default to installing into `<GameDir>/Mods/<ModID>` if `OutDir` is omitted. Close the game before installing. Use one installed copy of each Mod ID. GunsmithExpansion2077 requires GunsmithExpansion.
 
-单个 Mod 的脚本省略 `OutDir` 时，默认安装到 `<GameDir>/Mods/<ModID>`。安装前关闭游戏，每个 Mod ID 保留一份启用的副本。2077 附加包需要枪匠拓展；两种 F5 Mod 选择一种启用。
+单个 Mod 的脚本省略 `OutDir` 时，默认安装到 `<GameDir>/Mods/<ModID>`。安装前关闭游戏，每个 Mod ID 保留一份启用的副本。2077 附加包需要枪匠拓展。
+
+Enable F5 Quick Save 2.0.0 and restart the game. It uses the game's save key (F5 by default). Customer snapshots are off by default. Enable them in the mod's settings to save during a customer interaction. Existing Plus snapshots load even with this setting off.
+
+启用 F5 存档 2.0.0 后重启游戏。存档键沿用游戏设置，默认为 F5。“顾客快照”默认关闭，开启后可在与顾客交谈或议价时存档。关闭时也能读取加强版留下的快照。
+
+If you used Plus, choose **Enable snapshots and import settings** in the Plus 1.0.0 notice. To keep your current settings, enable snapshots manually in F5 Quick Save. You can then remove Plus. Neither mod requires permissions.
+
+原加强版玩家可在加强版 1.0.0 的合并提醒中选择“开启快照并导入原设置”。如需保留当前设置，请在 F5 存档中手动开启快照。之后即可移除加强版。两个 Mod 均不需要权限。
 
 ## Files / 文件
 
@@ -99,7 +107,7 @@ The individual scripts default to installing into `<GameDir>/Mods/<ModID>` if `O
 | `GunsmithExpansion/Books/` | Editable in-game book definitions / 可编辑的游戏内手册定义 |
 | `GunsmithExpansion2077/guns.tsv`, `Textures/` | Add-on gun data and textures / 附加包枪械数据与贴图 |
 | `Moneylending/Textures/` | Runtime textures / 运行时贴图 |
-| `F5SnapshotSave/tools/generate_snapshot_schema.ps1` | Snapshot field-schema generator / 快照字段表生成器 |
+| `F5ForceSave/tools/generate_snapshot_schema.ps1` | Snapshot field-schema generator / 快照字段表生成器 |
 | `F5SnapshotSave/tools/generate_spec_fields.ps1` | Spec field-table generator, used by the GunsmithExpansion, Moneylending and KeptShotgun builds / 规范字段表生成器，枪匠拓展、放贷、持枪抢劫的构建使用 |
 
 The checked-in C#, PNG, JSON and TSV files are sufficient to compile and package these versions. They can be edited directly. Game DLLs are read from the local game installation.
@@ -108,30 +116,10 @@ The checked-in C#, PNG, JSON and TSV files are sufficient to compile and package
 
 ## F5 snapshot schema / F5 快照字段表
 
-F5SnapshotSave generates `Data/snapshot-schema.json` at build time with Mono.Cecil from the game's `Unity.Burst.Cecil.dll`. Runtime field access uses the official `ModReflect` API. The schema records assembly module IDs, so rebuild it when the game or a supported integration DLL changes.
+F5ForceSave uses Mono.Cecil from the game's `Unity.Burst.Cecil.dll` to generate `Data/snapshot-schema.json` at build time. The schema records the module IDs of `Assembly-CSharp.dll` and `F5ForceSave.dll`. Rebuild it when either module changes. If the schema is missing or incompatible, ordinary F5 saves remain available.
 
-F5SnapshotSave 在构建时使用游戏提供的 Mono.Cecil 生成 `Data/snapshot-schema.json`。运行时通过官方 `ModReflect` 访问字段。字段表记录程序集模块标识，因此游戏或支持的联动 DLL 改变后需要重新生成。
+F5ForceSave 在构建时使用游戏 `Unity.Burst.Cecil.dll` 中的 Mono.Cecil 生成 `Data/snapshot-schema.json`。字段表记录 `Assembly-CSharp.dll` 和 `F5ForceSave.dll` 的模块标识。任一模块变更时需重新生成。字段表缺失或不匹配时，普通 F5 存档仍可用。
 
-GunsmithExpansion, Moneylending and KeptShotgun follow the F5 Quick Save Plus compatibility spec ([English](F5SnapshotSave/spec/SPEC.en.md), [中文](F5SnapshotSave/spec/SPEC.zh.md)). Each of their build scripts writes the field table of the DLL it has just compiled to `Data/f5-snapshot-fields.json` with `F5SnapshotSave/tools/generate_spec_fields.ps1`, so the Plus schema does not include these three mods. Since 0.8.0 F5SnapshotSave no longer supports CorpPresence, and its snapshot field-schema generator `F5SnapshotSave/tools/generate_snapshot_schema.ps1` leaves CorpPresence out. Build all mods with:
+GunsmithExpansion, Moneylending and KeptShotgun implement the [customer snapshot compatibility spec v1](F5SnapshotSave/spec/SPEC.en.md). They support customer snapshots in F5 Quick Save 2.0.0. Plus 1.0.0 sends no snapshot requests. Each of the three mods uses `F5SnapshotSave/tools/generate_spec_fields.ps1` at build time to generate `Data/f5-snapshot-fields.json` from its own DLL.
 
-枪匠拓展、放贷、持枪抢劫遵守 F5 存档加强版兼容规范（[English](F5SnapshotSave/spec/SPEC.en.md)、[中文](F5SnapshotSave/spec/SPEC.zh.md)）。它们的构建脚本用 `F5SnapshotSave/tools/generate_spec_fields.ps1` 为刚编译的 DLL 生成字段表 `Data/f5-snapshot-fields.json`，因此加强版的字段表不包含这三个 Mod。加强版 0.8.0 起不再支持公司增强 CorpPresence，加强版的快照字段表生成器 `F5SnapshotSave/tools/generate_snapshot_schema.ps1` 不放入它。构建全部 Mod：
-
-```powershell
-pwsh -File ./build-mods.ps1 -GameDir 'E:\SteamLibrary\steamapps\common\Probably Stolen' -OutDir 'C:\Temp\ProbablyStolenMods'
-```
-
-The individual F5SnapshotSave build script accepts `-IntegrationAssemblies` for explicit DLL paths; when omitted, it looks for the supported integrations in the game's `Mods` folder and in the Workshop folder of the same Steam library (`steamapps\workshop\content\4348910`). Rebuild the schema for the integration versions present when taking or restoring a snapshot.
-
-单独构建加强版时，可用 `-IntegrationAssemblies` 指定 DLL 路径；省略时在游戏目录的 `Mods` 文件夹和同一 Steam 库的创意工坊文件夹（`steamapps\workshop\content\4348910`）中查找支持的联动。保存和恢复快照时使用的联动版本应与生成字段表时一致。
-
-For Pen's Pipette, also pass `-PenPipetteDll 'C:\Path\Pen_mod_pipette.dll'` to the aggregate build. Version 1.1.3 is the integration target for this update. Third-party DLLs are supplied locally and are not bundled with the source project.
-
-需要与 Pen 的移液枪联动时，总构建另传 `-PenPipetteDll 'C:\Path\Pen_mod_pipette.dll'`。本次更新的适配对象为 1.1.3。第三方 DLL 由本地提供，源码工程不附带这些 DLL。
-
-For Vanilla Gun Expansion 0.3.7, pass `-VanillaGunExpansionDll 'C:\Path\VanillaGunExpansion.dll'` to include its dialogue callback fields in the Plus schema.
-
-需要与原版枪械拓展0.3.7联动时，另传 `-VanillaGunExpansionDll 'C:\Path\VanillaGunExpansion.dll'`，将其顾客对话回调字段纳入加强版字段表。
-
-Both F5 mods declare `files` for save-history access through the game's `SaveFiles` API. The mod code accesses the game's saves and history. See the [official modding guide](https://github.com/dragonpan2/probably-stolen-modding/blob/main/ModdingGuide.zh-CN.md) for capability and Workshop verification requirements.
-
-两种 F5 Mod 为游戏 `SaveFiles` API 的存档历史访问声明 `files` 权限。权限和创意工坊验证要求见[官方 Mod 指南](https://github.com/dragonpan2/probably-stolen-modding/blob/main/ModdingGuide.zh-CN.md)。
+枪匠拓展、放贷、持枪抢劫与威胁议价采用[顾客快照兼容规范 v1](F5SnapshotSave/spec/SPEC.zh.md)。三者支持 F5 存档 2.0.0 的顾客快照。加强版 1.0.0 不再发送快照请求。三个 Mod 构建时都用 `F5SnapshotSave/tools/generate_spec_fields.ps1` 为自身 DLL 生成 `Data/f5-snapshot-fields.json`。

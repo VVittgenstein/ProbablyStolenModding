@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
     Compiles F5SnapshotSave.dll against the installed game's assemblies and installs the mod
-    (manifest.xml, DLL and Data\snapshot-schema.json) into <GameDir>\Mods\F5SnapshotSave.
+    (manifest.xml and DLL) into <GameDir>\Mods\F5SnapshotSave.
 
 .DESCRIPTION
     Uses the C# compiler (csc.dll) of the newest .NET SDK found through `dotnet --list-sdks`.
-    No NuGet packages are restored: the build references mscorlib, Harmony and the game code
+    No NuGet packages are restored. The build references the game and Unity assemblies
     from <GameDir>\Probably Stolen_Data\Managed. Close the game before installing over a copy
     the game has loaded.
 
@@ -13,7 +13,7 @@
     Game installation directory.
 
 .PARAMETER OutDir
-    Folder that receives the DLL, manifest and generated field schema. Defaults to <GameDir>\Mods\F5SnapshotSave.
+    Folder that receives the DLL and manifest. Defaults to <GameDir>\Mods\F5SnapshotSave.
 
 #>
 param(
@@ -55,7 +55,6 @@ try {
     New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
     Copy-Item -LiteralPath $dll -Destination (Join-Path $OutDir "$modName.dll") -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'manifest.xml') -Destination (Join-Path $OutDir 'manifest.xml') -Force
-    & (Join-Path $PSScriptRoot 'tools\generate_snapshot_schema.ps1') -GameDir $GameDir -Out (Join-Path $OutDir 'Data\snapshot-schema.json') -SnapshotDll (Join-Path $OutDir "$modName.dll")
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $OutDir "$modName.dll")).Hash
     Write-Host "Installed $modName to $OutDir"
     Write-Host "SHA256 $modName.dll: $hash"

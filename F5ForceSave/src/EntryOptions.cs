@@ -9,142 +9,78 @@ namespace F5ForceSave
 {
     internal static class EntryOptions
     {
-        internal sealed class Frame
-        {
-            internal bool Skip;
-            internal readonly ES3Settings ReadSettings;
-            internal Frame()
-            {
-                ReadSettings = (ES3Settings)ES3Settings.defaultSettings.Clone();
-                ReadSettings.typeChecking = true;
-            }
-        }
+        [ThreadStatic] private static ES3Settings read;
 
-        internal struct Context
-        {
-            internal bool Entered;
-            internal Frame Previous;
-        }
-
-        [ThreadStatic]
-        private static EmporiumOption nextEntry;
-        [ThreadStatic]
-        private static Frame applying;
-        [ThreadStatic]
-        private static Frame pendingBindings;
-        [ThreadStatic]
-        private static Frame bindings;
+        // Only the call in EmporiumEntry.Start is redirected. The game still applies all
+        // options, creates missing keys and saves normally from both options menus.
         internal static void ApplyFromEntry(EmporiumOption options, bool display)
         {
-            var previous = nextEntry;
-            nextEntry = !display && PerfCoordinator.Begin(PerfCoordinator.Options) ? options : null;
+            var previous = read;
+            read = null;
             try
             {
+                if (!display && options.optionSave && PerfCoordinator.Enabled(PerfCoordinator.Options))
+                {
+                    try
+                    {
+                        var settings = (ES3Settings)ES3Settings.defaultSettings.Clone();
+                        settings.typeChecking = true;
+                        if (ES3.Load("optionSave", false, settings)) read = settings;
+                    }
+                    catch (Exception) { read = null; }
+                }
                 options.ApplySetting(display);
             }
-            finally
-            {
-                nextEntry = previous;
-            }
+            finally { read = previous; }
         }
 
-        internal static Frame Enter(EmporiumOption options, bool display)
+        // Each missing key returns a sentinel different from this particular proposed
+        // value. On a read error, all subsequent writes in this call run as usual.
+        private static bool Same<T>(string key, T value, T missing)
         {
-            var previous = applying;
-            applying = null;
-            bool scene = !display && options != null && ReferenceEquals(nextEntry, options);
-            nextEntry = null;
-            if (scene && options.optionSave)
-            {
-                try
-                {
-                    var frame = new Frame();
-                    frame.Skip = ES3.Load<bool>("optionSave", false, frame.ReadSettings);
-                    applying = frame;
-                }
-                catch (Exception)
-                {
-                }
-            }
-
-            return previous;
-        }
-
-        internal static void Leave(Frame previous)
-        {
-            applying = previous;
-        }
-
-        internal static void SaveBindings()
-        {
-            var previous = pendingBindings;
-            pendingBindings = applying;
+            if (read == null) return false;
             try
             {
-                KeyBindHelper.Save();
+                T disk = ES3.Load(key, missing, read);
+                if (disk is float a && value is float b)
+                    return BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b);
+                return EqualityComparer<T>.Default.Equals(disk, value);
             }
-            finally
+            catch (Exception) { read = null; return false; }
+        }
+
+        private static void Float(string key, float value)
+        {
+            if (!Same(key, value, value == 0f ? 1f : 0f)) ES3.Save(key, value);
+        }
+        private static void Integer(string key, int value)
+        {
+            if (!Same(key, value, ~value)) ES3.Save(key, value);
+        }
+        private static void Boolean(string key, bool value)
+        {
+            if (!Same(key, value, !value)) ES3.Save(key, value);
+        }
+
+        internal static IEnumerable<CodeInstruction> Redirect(List<CodeInstruction> code, bool keys)
+        {
+            var table = new Dictionary<MethodInfo, MethodInfo> {
+                { new Action<string, float>(ES3.Save<float>).Method, new Action<string, float>(Float).Method },
+                { new Action<string, int>(ES3.Save<int>).Method, new Action<string, int>(Integer).Method },
+                { new Action<string, bool>(ES3.Save<bool>).Method, new Action<string, bool>(Boolean).Method }
+            };
+            int count = 0;
+            foreach (var op in code)
             {
-                pendingBindings = previous;
+                if (op.opcode == OpCodes.Call && op.operand is MethodInfo method && table.TryGetValue(method, out var replacement))
+                {
+                    op.operand = replacement;
+                    count++;
+                }
             }
-        }
-
-        internal static Frame EnterBindings()
-        {
-            var previous = bindings;
-            bindings = pendingBindings;
-            pendingBindings = null;
-            return previous;
-        }
-
-        internal static void LeaveBindings(Frame previous)
-        {
-            bindings = previous;
-        }
-
-        internal static bool Same<T>(T disk, T current)
-        {
-            if (disk is float a && current is float b)
-                return BitConverter.ToInt32(BitConverter.GetBytes(a), 0) == BitConverter.ToInt32(BitConverter.GetBytes(b), 0);
-            return EqualityComparer<T>.Default.Equals(disk, current);
-        }
-
-        // Only the original call site can skip its own write. A missing/changed key and
-        // all later writes in this ApplySetting invocation follow the original ES3 path.
-        internal static bool Accept<T>(Frame frame, string key, T value)
-        {
-            if (frame == null || !frame.Skip)
-                return false;
-            try
-            {
-                frame.Skip = ES3.KeyExists(key, frame.ReadSettings) && Same(ES3.Load<T>(key, frame.ReadSettings), value);
-            }
-            catch (Exception)
-            {
-                frame.Skip = false;
-            }
-
-            return frame.Skip;
-        }
-
-        internal static bool Float(string key, float value)
-        {
-            return Accept(applying, key, value);
-        }
-
-        internal static bool Integer(string key, int value)
-        {
-            return Accept(applying, key, value);
-        }
-
-        internal static bool Boolean(string key, bool value)
-        {
-            return Accept(applying, key, value);
-        }
-
-        internal static bool Binding(string key, int value)
-        {
-            return Accept(bindings, key, value);
+            if (count != (keys ? 1 : 36)) return null;
+            if (!keys && code.Count(c => c.Calls(new Action(KeyBindHelper.Save).Method)) != 1) return null;
+            return code;
         }
     }
 
@@ -152,121 +88,31 @@ namespace F5ForceSave
     {
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            return PerfCoordinator.Convert(original, instructions, Transform);
-        }
-
-        private static IEnumerable<CodeInstruction> Transform(List<CodeInstruction> code)
-        {
-            var method = AccessTools.Method(typeof(EmporiumOption), nameof(EmporiumOption.ApplySetting), new[] { typeof(bool) });
-            int index = code.FindIndex(op => op.Calls(method));
-            if (index < 1 || code.Count(op => op.Calls(method)) != 1 || code[index - 1].opcode != OpCodes.Ldc_I4_0)
-                return null;
-            code[index] = new CodeInstruction(code[index])
+            return PerfCoordinator.Convert(original, instructions, code =>
             {
-                opcode = OpCodes.Call,
-                operand = new Action<EmporiumOption, bool>(EntryOptions.ApplyFromEntry).Method
-            };
-            return code;
+                var target = AccessTools.DeclaredMethod(typeof(EmporiumOption), "ApplySetting", new[] { typeof(bool) });
+                int i = code.FindIndex(c => c.Calls(target));
+                if (i < 1 || code.Count(c => c.Calls(target)) != 1 || code[i-1].opcode != OpCodes.Ldc_I4_0) return null;
+                code[i].opcode = OpCodes.Call;
+                code[i].operand = new Action<EmporiumOption, bool>(EntryOptions.ApplyFromEntry).Method;
+                return code;
+            });
         }
     }
 
     internal static class ApplyOptionsHook
     {
-        private static void Prefix(EmporiumOption __instance, bool __0, bool __runOriginal, out EntryOptions.Context __state)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            __state = default;
-            if (__runOriginal) __state = new EntryOptions.Context { Entered = true, Previous = EntryOptions.Enter(__instance, __0) };
-        }
-
-        private static void Finalizer(EntryOptions.Context __state)
-        {
-            if (__state.Entered) EntryOptions.Leave(__state.Previous);
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator, MethodBase original)
-        {
-            return PerfCoordinator.Convert(original, instructions, input => OptionIL.Transform(input, generator, false));
+            return PerfCoordinator.Convert(original, instructions, code => EntryOptions.Redirect(code, false));
         }
     }
 
     internal static class SaveBindingsHook
     {
-        private static void Prefix(bool __runOriginal, out EntryOptions.Context __state)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
-            __state = default;
-            if (__runOriginal) __state = new EntryOptions.Context { Entered = true, Previous = EntryOptions.EnterBindings() };
-        }
-
-        private static void Finalizer(EntryOptions.Context __state)
-        {
-            if (__state.Entered) EntryOptions.LeaveBindings(__state.Previous);
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator, MethodBase original)
-        {
-            return PerfCoordinator.Convert(original, instructions, input => OptionIL.Transform(input, generator, true));
-        }
-    }
-
-    internal static class OptionIL
-    {
-        public static IEnumerable<CodeInstruction> Transform(IEnumerable<CodeInstruction> input, ILGenerator il, bool keys)
-        {
-            var code = input.ToList();
-            var table = new Dictionary<MethodInfo, MethodInfo>
-            {
-                {
-                    new Action<string, float>(ES3.Save<float>).Method,
-                    new Func<string, float, bool>(EntryOptions.Float).Method
-                },
-                {
-                    new Action<string, int>(ES3.Save<int>).Method,
-                    keys ? new Func<string, int, bool>(EntryOptions.Binding).Method : new Func<string, int, bool>(EntryOptions.Integer).Method
-                },
-                {
-                    new Action<string, bool>(ES3.Save<bool>).Method,
-                    new Func<string, bool, bool>(EntryOptions.Boolean).Method
-                }
-            };
-            var bind = new Action(KeyBindHelper.Save).Method;
-            var matched = code.Where(c => c.opcode == OpCodes.Call && c.operand is MethodInfo m && table.ContainsKey(m)).ToArray();
-            if (matched.Length != (keys ? 1 : 34) || matched.Any(c => c.blocks.Count != 0) || (!keys && code.Count(c => c.Calls(bind)) != 1))
-                return null;
-            var output = new List<CodeInstruction>();
-            var key = il.DeclareLocal(typeof(string));
-            var locals = table.Keys.ToDictionary(m => m, m => il.DeclareLocal(m.GetParameters()[1].ParameterType));
-            foreach (var c in code)
-            {
-                if (!keys && c.Calls(bind))
-                {
-                    output.Add(new CodeInstruction(c) { operand = new Action(EntryOptions.SaveBindings).Method });
-                    continue;
-                }
-
-                if (!(c.opcode == OpCodes.Call && c.operand is MethodInfo m && table.ContainsKey(m)))
-                {
-                    output.Add(c);
-                    continue;
-                }
-
-                var end = il.DefineLabel();
-                var first = new CodeInstruction(OpCodes.Stloc, locals[m]);
-                first.MoveLabelsFrom(c);
-                output.Add(first);
-                output.Add(new CodeInstruction(OpCodes.Stloc, key));
-                output.Add(new CodeInstruction(OpCodes.Ldloc, key));
-                output.Add(new CodeInstruction(OpCodes.Ldloc, locals[m]));
-                output.Add(new CodeInstruction(OpCodes.Call, table[m]));
-                output.Add(new CodeInstruction(OpCodes.Brtrue, end));
-                output.Add(new CodeInstruction(OpCodes.Ldloc, key));
-                output.Add(new CodeInstruction(OpCodes.Ldloc, locals[m]));
-                output.Add(c);
-                var landing = new CodeInstruction(OpCodes.Nop);
-                landing.labels.Add(end);
-                output.Add(landing);
-            }
-
-            return output;
+            return PerfCoordinator.Convert(original, instructions, code => EntryOptions.Redirect(code, true));
         }
     }
 }

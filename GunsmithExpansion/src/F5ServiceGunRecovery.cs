@@ -5,12 +5,13 @@ using HarmonyLib;
 
 namespace GunsmithExpansion
 {
-    // PlayerStore decodes the back counter independently of the F5 customer graph.
-    // In a fallback the old repair can remain there even across another F5 save.
+    // PlayerStore decodes counter items independently of the F5 customer graph.
+    // After a fallback an old repair gun can remain on either counter.
     // Never infer a missing owner merely from currentClientInstance being null:
-    // Plus installs the waiting line and exact counter later, in the shutter update.
+    // F5 restores customers later, in the shutter update.
     internal static class F5ServiceGunRecovery
     {
+        // Both versions use the Plus ID for snap.* and the original F5 ID for save.*.
         const string Plus = "F5SnapshotSave";
         const string Legacy = "F5ForceSave";
 
@@ -29,7 +30,15 @@ namespace GunsmithExpansion
 
         static bool Enabled()
         {
-            return ModHelper.IsModRunning(Plus) && !GunsmithMod.VanillaReplaceOnlyMode;
+            if (GunsmithMod.VanillaReplaceOnlyMode) return false;
+            foreach (var mod in ModLoader.Mods)
+            {
+                if (mod?.Instance == null || !mod.IsEnabled || mod.Manifest?.ModVersion == null) continue;
+                var manifest = mod.Manifest;
+                if ((manifest.ID == Legacy && manifest.ModVersion.StartsWith("2.", StringComparison.Ordinal)) ||
+                    (manifest.ID == Plus && manifest.ModVersion.StartsWith("0.", StringComparison.Ordinal))) return true;
+            }
+            return false;
         }
 
         static bool SameLoad(Load s)
@@ -52,8 +61,8 @@ namespace GunsmithExpansion
             foreach (GameItem item in counter.childItems)
             {
                 if (!CustomerGun(item) || item.parentInventory != counter || s.Seen.ContainsKey(item)) continue;
-                // Front contents are added by the late listener. A different mod
-                // can add items in the same event, so also verify their saved ID.
+                // Only accept items added during the late event if the legacy
+                // front counter record contains their saved ID.
                 if (front != null && !front.Contains("\"uniqueId\":" +
                     item.uniqueId.ToString(CultureInfo.InvariantCulture) + ",")) continue;
                 // Keep a guard for uncertain cases. A zero ID cannot be returned
@@ -65,8 +74,8 @@ namespace GunsmithExpansion
         [HarmonyPatch(typeof(ModHook), "FireOnGameLoadedLate")]
         static class Read
         {
-            // Plus consumes these keys during this event. It decodes its own front
-            // counter in the listener; the base game's back counter already exists.
+            // Capture both native inventories before F5 consumes the keys. Older saves
+            // can also restore the front counter during this event (see Postfix).
             static void Prefix()
             {
                 load = null;
@@ -89,6 +98,7 @@ namespace GunsmithExpansion
                     Front = ModHelper.GetModData(Legacy, "save.frontCounter", "")
                 };
                 Capture(s, entry.backInvinvElement);
+                Capture(s, entry.frontInvinvElement);
                 if (s.Seen.Count == 0 && string.IsNullOrEmpty(s.Front)) return;
                 string queue = ModHelper.GetModData(Legacy, "save.customerQueue", "");
                 string format = ModHelper.GetModData(Plus, "snap.format", "");
@@ -218,7 +228,7 @@ namespace GunsmithExpansion
             if (queue == null || store.storeState != PlayerStore.StoreState.OPEN ||
                 ModHelper.HasModData(Plus, "snap.graph") || ModHelper.HasModData(Legacy, "save.customerQueue")) return;
 
-            // Plus has consumed the save and run its shutter callback. Exact restores
+            // F5 has consumed the save and run its shutter callback. Exact restores
             // and failed factories can leave an unbound gun without a new queue head.
             // Keep checking live bindings before each repair in all three cases.
             s.Completed = true;

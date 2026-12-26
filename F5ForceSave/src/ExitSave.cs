@@ -16,7 +16,6 @@ namespace F5ForceSave
         private static int readySlot = -1;
         private static EmporiumEntry entering, menuEntry, systemEntry;
         [ThreadStatic] private static PlayerStore activeLoadStore;
-        [ThreadStatic] private static InitialFrame initial;
         private static readonly HashSet<IEnumerator> menuIterators = new HashSet<IEnumerator>();
         private static int requestedSlot, completedSlot = -1, menuEndFrame, systemFrame;
         private static bool enabled;
@@ -64,27 +63,6 @@ namespace F5ForceSave
             var store = PlayerStore.Instance;
             if (ReferenceEquals(activeLoadStore, store) && requestedSlot >= 0 && store.saveSlotId == requestedSlot)
                 completedSlot = requestedSlot;
-        }
-
-        internal sealed class InitialFrame : SlotCommit
-        {
-            internal readonly InitialFrame Previous;
-            internal InitialFrame(PlayerStore store, InitialFrame previous) : base(store) { Previous = previous; }
-        }
-
-        internal static InitialFrame EnterInitial(PlayerStore store)
-        {
-            return initial = new InitialFrame(store, initial);
-        }
-
-        internal static void ObserveWrite(PlayerStore store, int slot)
-        {
-            initial?.Record(store, slot);
-        }
-
-        internal static void LeaveInitial(InitialFrame frame)
-        {
-            if (frame != null && ReferenceEquals(initial, frame)) initial = frame.Previous;
         }
 
         internal static void InitialSaved(PlayerStore store)
@@ -139,7 +117,7 @@ namespace F5ForceSave
         internal static void Reset() { Suspend(); ReadyEntry = null; readySlot = -1; }
         internal static void SceneUnloaded(Scene scene)
         {
-            LegacyMigration.SceneLeft(scene.handle);
+            LegacyMigration.Shutdown();
             QuickLoad.SceneLeft(scene);
             SceneLeft(scene.name);
         }
@@ -148,7 +126,7 @@ namespace F5ForceSave
             if (name != "InventoryScene") return;
             Reset();
             if (!enabled) SceneManager.sceneUnloaded -= SceneUnloaded;
-            SaveExtras.ResetPending();
+            Restore.ResetPending();
             ShutterRestore.Reset();
         }
 
@@ -328,22 +306,12 @@ namespace F5ForceSave
     [HarmonyPatch(typeof(PlayerStore), nameof(PlayerStore.InitialSave))]
     internal static class ExitInitialSaveCompleted
     {
-        private static void Prefix(PlayerStore __instance, bool __runOriginal, out ExitSave.InitialFrame __state)
+        private static void Prefix() { }
+        private static void Postfix(PlayerStore __instance, bool __runOriginal)
         {
-            __state = __runOriginal ? ExitSave.EnterInitial(__instance) : null;
-        }
-
-        [HarmonyPriority(Priority.Last)]
-        private static void Finalizer(PlayerStore __instance, ExitSave.InitialFrame __state, bool __runOriginal, Exception __exception)
-        {
-            try
-            {
-                if (__state == null) return;
-                if (__exception == null && __runOriginal && __state.CommittedFor(__instance, __instance.saveSlotId))
-                    ExitSave.InitialSaved(__instance);
-                else if (__exception != null && __state.Previous == null) ExitSave.Reset();
-            }
-            finally { ExitSave.LeaveInitial(__state); }
+            if (!__runOriginal || !__instance.LastSaveWritten) return;
+            ExitSave.InitialSaved(__instance);
+            QuickHistory.NewRun(__instance.saveSlotId);
         }
     }
 

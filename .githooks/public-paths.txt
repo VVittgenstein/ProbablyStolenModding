@@ -23,7 +23,7 @@ MentorNoteAutoFile/build.ps1
 Moneylending/src/
 Moneylending/manifest.xml
 Moneylending/build.ps1
-F5SnapshotSave/tools/generate_snapshot_schema.ps1
+F5ForceSave/tools/generate_snapshot_schema.ps1
 GunsmithExpansion/Textures/
 GunsmithExpansion/Books/
 GunsmithExpansion2077/guns.tsv

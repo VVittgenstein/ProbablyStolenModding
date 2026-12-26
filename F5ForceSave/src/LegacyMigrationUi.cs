@@ -1,9 +1,7 @@
 using System;
-using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
-using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace F5ForceSave
@@ -12,9 +10,6 @@ namespace F5ForceSave
     {
         private const string WindowId = "f5forcesave_legacy_migration";
         private static readonly string[] explanation = { "purpose", "reason", "experimental", "limits" };
-        private static bool refreshPending;
-        private static int refreshScene;
-
         internal static void AppendRow(CustomUIBuilder b, ModConfig config)
         {
             string key = SaveSettings.MigrationActionId;
@@ -28,18 +23,9 @@ namespace F5ForceSave
                 b.AddFlexibleSpace();
                 b.AddButton(MigrationText.OpenButton(), Open, key);
                 b.Last.SetFixedWidth(245f);
-                SaveSettingsControls.RememberAction(b.Last);
-                RefreshOwner(b.Last);
+                b.Last.SetInteractable(QuickHistory.Handles());
             }
             finally { b.End(); }
-        }
-
-        internal static void RefreshOwner(CustomUIElement action)
-        {
-            if (action == null || !action.IsAlive) return;
-            bool plus = QuickHistory.HandledByPlus();
-            action.SetText(plus ? MigrationText.PlusButton() : MigrationText.OpenButton());
-            action.SetInteractable(!plus && QuickHistory.Handles());
         }
 
         private static void Open()
@@ -99,7 +85,6 @@ namespace F5ForceSave
                 AddLabel(b, "limits", MigrationText.Limits(), width);
                 AddLabel(b, "status", "", width);
                 AddLabel(b, "summary", "", width);
-                AddLabel(b, "notice", "", width);
             }
             finally { b.End(); }
             AddProgress(b);
@@ -189,55 +174,20 @@ namespace F5ForceSave
             layout.minHeight = layout.preferredHeight = Mathf.Ceil(preferred) + 4f;
         }
 
-        internal static void Render(MigrationSession session)
+        internal static void Render(MigrationSession s)
         {
-            var window = session.Window;
-            var n = session.Stats;
-            bool ready = session.Phase == MigrationPhase.Ready;
-            bool done = session.Finished;
-            foreach (string id in explanation) window.Get(id).SetVisible(ready);
-            window.Get("start").SetVisible(ready).SetInteractable(ready);
-            window.Get("cancel").SetVisible(!done);
-            window.Get("close").SetVisible(done);
-
-            string status = null;
-            switch (session.Phase)
+            var window = s.Window;
+            foreach (string id in explanation) window.Get(id).SetVisible(!s.Started);
+            window.Get("start").SetVisible(!s.Started);
+            window.Get("cancel").SetVisible(!s.Finished);
+            window.Get("close").SetVisible(s.Finished);
+            window.Get("progress").SetVisible(s.Started && !s.Finished);
+            if (s.Started)
             {
-                case MigrationPhase.Enumerating:
-                    status = MigrationText.Enumerating(session.SlotCursor, session.Source?.Ids.Count ?? 0);
-                    break;
-                case MigrationPhase.Scanning:
-                    status = MigrationText.Scanning(n.Checked, n.Total, session.CurrentSlot);
-                    break;
-                case MigrationPhase.Validating: status = MigrationText.Validating(); break;
-                case MigrationPhase.Writing:
-                    status = MigrationText.Writing(session.WriteCursor, session.WriteTotal);
-                    break;
-                case MigrationPhase.Completed:
-                    status = MigrationText.Completed() + (session.NoCandidates ? "\n" + MigrationText.NoCandidates() : "");
-                    break;
-                case MigrationPhase.Cancelled: status = MigrationText.Cancelled(); break;
-                case MigrationPhase.Interrupted: status = MigrationText.Interrupted(); break;
+                window.Get("progress").SetProgress((float)s.Done / Math.Max(1, s.Items.Count));
+                SetLabel(window.Get("status"), MigrationText.Status(s.Done, s.Items.Count, s.Updated, s.Failed), 760f);
+                if (s.Finished) SetLabel(window.Get("summary"), MigrationText.Completed(), 760f);
             }
-            float width = window.Rect.sizeDelta.x;
-            SetLabel(window.Get("status"), status, width);
-            string summary = done ? MigrationText.Summary(n.Checked, n.Total, n.Marked, n.Details) + "\n" +
-                MigrationText.Skipped(n.Skipped, n.Conflict, n.Failed, n.AlreadyComplete) : null;
-            SetLabel(window.Get("summary"), summary, width);
-            SetLabel(window.Get("notice"), session.Notice, width);
-            RenderProgress(window.Get("progress"), session);
-        }
-
-        private static void RenderProgress(CustomUIElement element, MigrationSession session)
-        {
-            bool running = session.Phase >= MigrationPhase.Enumerating && !session.Finished;
-            element.SetVisible(running);
-            if (!running) return;
-            float progress = 0f;
-            if (session.Phase == MigrationPhase.Validating || session.Phase == MigrationPhase.Writing) progress = 1f;
-            else if (session.Phase == MigrationPhase.Scanning && session.Stats.Total > 0)
-                progress = Mathf.Clamp01((float)session.Stats.Checked / session.Stats.Total);
-            element.SetProgress(progress);
         }
 
         internal static void Release(MigrationSession session)
@@ -254,116 +204,5 @@ namespace F5ForceSave
                 EventSystem.current.SetSelectedGameObject(previous);
         }
 
-        internal static bool Editing()
-        {
-            var type = typeof(LoadGameUI);
-            if (ModReflect.GetStatic(type, "renamingPlate") != null ||
-                ModReflect.GetStatic(type, "dialogConfirmAction") != null) return true;
-            var frame = ModReflect.GetStatic<LoadGameFrame>(type, "frame");
-            return frame != null && frame.dialogRoot != null && frame.dialogRoot.activeInHierarchy;
-        }
-
-        internal static void SceneLeft(int scene)
-        {
-            if (refreshPending && scene == refreshScene) refreshPending = false;
-        }
-
-        internal static void PollRefresh()
-        {
-            if (!refreshPending) return;
-            if (refreshScene != SceneManager.GetActiveScene().handle) { refreshPending = false; return; }
-            if (!Editing() && !RefreshLoadGame())
-            {
-                var s = LegacyMigration.Current;
-                if (s == null || !s.Finished) return;
-                s.Notice = string.IsNullOrEmpty(s.Notice) ? MigrationText.Reopen() : s.Notice + "\n" + MigrationText.Reopen();
-                Render(s);
-            }
-        }
-
-        internal static void InvalidateOnly()
-        {
-            refreshPending = false;
-            try { SaveUIManager.InvalidateCache(); }
-            catch (Exception e) { Debug.LogWarning(F5ForceSaveMod.LogPrefix + "cache invalidation: " + e.GetType().Name); }
-        }
-
-        internal static bool RefreshLoadGame()
-        {
-            bool refreshed = false;
-            if (LegacyIndex.WithoutHealing(() => refreshed = RefreshNow()) && refreshed) return true;
-            InvalidateOnly();
-            return false;
-        }
-
-        private static bool RefreshNow()
-        {
-            refreshPending = false;
-            try
-            {
-                SaveUIManager.InvalidateCache();
-                var type = typeof(LoadGameUI);
-                var window = ModReflect.GetStatic<CustomUIWindow>(type, "window");
-                if (window == null || !window.IsAlive) return true;
-                if (Editing())
-                {
-                    refreshScene = SceneManager.GetActiveScene().handle;
-                    refreshPending = true;
-                    return true;
-                }
-                var entries = ModReflect.GetStatic<List<int>>(type, "entries");
-                int index = ModReflect.GetStatic<int>(type, "expandedIndex");
-                var previous = ModReflect.GetStatic<List<SaveHistoryEntry>>(type, "expandedHistory");
-                int slot = index >= 0 && index < entries.Count ? entries[index] : -1;
-                var frame = ModReflect.GetStatic<LoadGameFrame>(type, "frame");
-                if (frame == null) throw new InvalidOperationException("missing load frame");
-                var content = frame.scroll != null ? frame.scroll.content : null;
-                var position = content == null ? Vector2.zero : content.anchoredPosition;
-                bool hasSlot = slot >= 0 && SaveUIManager.GetOrderedSlotIds().Contains(slot);
-                if (LegacyIndex.IndirectFailure) return false;
-                if (hasSlot)
-                {
-                    var history = Expanded(slot, previous);
-                    if (history == null) throw new InvalidOperationException("could not verify expanded history");
-                    ModReflect.CallStatic(type, "SetExpandedState", index, history);
-                }
-                else ModReflect.CallStatic(type, "SetExpandedState", new object[] { -1, null });
-                if (LegacyIndex.IndirectFailure) return false;
-                ModReflect.CallStatic(type, "RebuildList");
-                if (content != null) content.anchoredPosition = position;
-                return true;
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning(F5ForceSaveMod.LogPrefix + "load list refresh: " + e.GetType().Name);
-                return false;
-            }
-        }
-
-        private static List<SaveHistoryEntry> Expanded(int slot, List<SaveHistoryEntry> previous)
-        {
-            // Reuse the membership of the already filtered view only after a fully verified batch.
-            var s = LegacyMigration.Current;
-            if (s != null && s.Phase == MigrationPhase.Completed && previous != null && s.Plan != null &&
-                s.Plan.Before.Slots.TryGetValue(slot, out var before) && s.Plan.After.Slots.TryGetValue(slot, out var after))
-            {
-                var indices = new Dictionary<string, int>(StringComparer.Ordinal);
-                for (int i = 0; i < before.History.Count; i++) indices.Add(before.History[i].file, i);
-                var updated = new List<SaveHistoryEntry>();
-                foreach (var h in previous)
-                {
-                    if (h == null || !indices.TryGetValue(h.file, out int row) ||
-                        !LegacyIndex.SameRow(h, before.History[row])) break;
-                    updated.Add(after.History[row]);
-                    indices.Remove(h.file);
-                }
-                if (updated.Count == previous.Count)
-                {
-                    updated.Sort((a, b) => b.saveDateTime.CompareTo(a.saveDateTime));
-                    return SlotImage.CopyHistory(updated);
-                }
-            }
-            return LegacyIndex.TryFilteredHistory(slot, out var visible) ? visible : null;
-        }
     }
 }

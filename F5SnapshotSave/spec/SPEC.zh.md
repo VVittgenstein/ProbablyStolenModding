@@ -1,10 +1,19 @@
-# F5 存档加强版兼容规范 v1
+# F5 存档与加强版的顾客快照兼容规范 v1（草稿）
 
-适用版本：F5 存档加强版（F5 Quick Save Plus，manifest ID `F5SnapshotSave`，Steam 创意工坊 [3831061477](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477)）0.8.0 起。游戏：Probably Stolen 正式版自带的 Mod 系统。文中关于游戏接口的说明按游戏构建 Steam buildid 26525552（游戏版本 0.46D）核对。
+本规范适用于 Probably Stolen 自带的 Mod 系统。两个版本使用相同的 v1 消息和适配字典。
+
+| 发送方 | 版本 | 完整频道 |
+|---|---|---|
+| [F5 存档](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | 2.0.0 起，顾客快照默认关闭 | `F5ForceSave:snapshot.v1.adapters` |
+| [F5 存档加强版](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477) | 从 0.8.0 到 1.0.0 之前 | `F5SnapshotSave:snapshot.v1.adapters` |
+
+`F5SnapshotSave` 1.0.0 只显示合并提醒，不发送快照消息。请同时监听上表两个频道。只监听旧频道的 Mod 收不到 F5 存档的登记请求。开启“顾客快照”后，F5 存档才会为新快照收集适配。读取已有快照时也可能收到请求，即使开关已关闭。
+
+下文沿用“加强版”指代两个发送方共用的顾客快照功能。标明版本的历史行为仅适用于所列版本。原版接口说明依据游戏 0.46D（Steam buildid 26525552）。本次在游戏 1.0.2.2（buildid 27617545）核对了消息分发及程序集归属接口。
 
 ## 1. 概要
 
-F5 存档加强版（下称“加强版”）在玩家按存档键时，把柜台上的顾客、排队的顾客和化学品反馈顾客，连同当前对话、讲价状态和其他 Mod 加在顾客身上的东西，逐个对象、逐个字段写进存档；读档后重新做出这些对象，把顾客放回原处。化学品反馈顾客是游戏的化学品反馈名单（`StoreClientManager.chemicalFeedbackStack`）中的顾客：卖出化学品后回来投诉或再买的顾客。游戏只在开门时（`PlayerStore.OnShutterOpened`）向这个名单加入顾客，并在同一次调用中把名单中的每位顾客加入排队、清空名单，所以按存档键时这个名单是空的，除非有 Mod 向其中加入了顾客。这个名单中的顾客带着加强版存不下的东西时，这次不存档（第 3 节）。
+写入顾客快照时，加强版逐个对象、逐个字段记录柜台顾客、排队顾客、当前对话、讲价状态和其他 Mod 附加的数据。读档后，程序按记录重建对象并恢复顾客位置。快照还包括化学品反馈名单（`StoreClientManager.chemicalFeedbackStack`）中的顾客。这些顾客在购买化学品后回来投诉或再次购买。游戏在开门时（`PlayerStore.OnShutterOpened`）将名单中的顾客加入队列并清空名单。其他 Mod 也可以向名单添加顾客。
 
 其他 Mod 的类型中，加强版自己只能读写它前置清单中的 Mod 的类型：游戏的 `ModReflect` 只允许一个 Mod 访问游戏、它自己、它前置清单中正在运行的 Mod 以及 UI 命名空间的类型（`ModReflect.InScope`）。游戏的 Mod 扫描器又把“对运行时才取得的类型列出字段”计为 `reflection-external` 能力，所以一个 Mod 的字段名单要在构建时从 DLL 生成。
 
@@ -12,7 +21,7 @@ F5 存档加强版（下称“加强版”）在玩家按存档键时，把柜�
 
 - 在本规范说明的范围内，加在顾客身上的东西由加强版原样存档、读档；
 - 更新以后只需在构建时重新生成字段表，加强版不需要发新版本；
-- 不需要引用加强版，不需要把加强版列为前置，不需要声明任何能力。消息与适配只用游戏与 .NET 的类型。没有装加强版时，加强版不发这条消息；只有另一个 Mod 以加强版的名义在这个频道上发消息时（第 5 节），处理函数才会执行，并在第 5 节的核对处返回，不交出适配。
+- 消息和适配只使用游戏与 .NET 的类型。接入方无需引用两个发送方的程序集、声明前置关系或申请权限。收到消息后按第 5 节核对来源。
 
 没有在顾客、对话或柜台物品上加自己的对象或程序的 Mod，不需要做任何事。
 
@@ -33,6 +42,8 @@ F5 存档加强版（下称“加强版”）在玩家按存档键时，把柜�
 
 ## 3. 不遵守规范的 Mod
 
+本节表格记录旧加强版处理快照失败的方式。F5 存档 2.0.0 在快照不可用时仍按普通 F5 存档的条件判断能否保存。接入方可以按第 10 节的日志核对适配是否生效。
+
 写快照时，有的对象存不下，例如：没有字段表的类型；字段表与载入的 DLL 不一致的类型；读档时找不到的类型或方法（例如指向某个 Mod 的方法的委托、它的枚举值或 `Type` 值）；场景中的物体。加强版按这个对象第一次被写到时所在的位置处理：
 
 | 位置 | 处理 |
@@ -43,51 +54,54 @@ F5 存档加强版（下称“加强版”）在玩家按存档键时，把柜�
 
 - 一个对象被几位顾客共用时，归到第一个写到它的顾客；排除这位顾客后重写，直到没有存不下的对象。
 - 写完后加强版照旧把快照读回检查一次；读回失败时逐位检查，读不回来的排队顾客同样排除。
-- 每次启动游戏后，某个 Mod 第一次造成排除或拒绝时，加强版在存档提示之后弹出窗口，列出这个 Mod 的名称（manifest 中的 `Name`），并显示加强版创意工坊页面的网址。列出的 Mod 按造成存不下的那个类型所在程序集的 `ModLoader.ModIdOfAssembly` 判断：对象自己的类型，或者例如没有字段表的基类、委托所指方法的声明类型、枚举值的枚举类型、`Type` 值所代表的类型、集合比较器的类型；`saveExtra` 抛出异常时为这份适配的 Mod；读回检查失败时为读不回来的类型所属的 Mod。
-- `Player.log` 中每位被排除的顾客有一行（以 `[F5SnapshotSave]` 开头，含 `left out of the snapshot`），写明排队位置、顾客种类（ID）与原因：写快照时排除的，原因中有路径，以及已知时的类型、程序集与所属 Mod；读回检查时排除的，原因为读回时的错误。这次存档涉及的 Mod 写在含 `could not be stored` 的一行。
+- 每次启动游戏后，某个 Mod 第一次造成排除或拒绝时，加强版在存档提示之后弹出窗口，列出这个 Mod 的名称（manifest 中的 `Name`），并显示发送方的创意工坊网址。列出的 Mod 按造成存不下的那个类型所在程序集的 `ModLoader.ModIdOfAssembly` 判断：对象自己的类型，或者例如没有字段表的基类、委托所指方法的声明类型、枚举值的枚举类型、`Type` 值所代表的类型、集合比较器的类型；`saveExtra` 抛出异常时为这份适配的 Mod；读回检查失败时为读不回来的类型所属的 Mod。
+- `Player.log` 中每位被排除的顾客有一行（以 `[F5ForceSave]` 或 `[F5SnapshotSave]` 开头，含 `left out of the snapshot`），写明排队位置、顾客种类（ID）与原因：写快照时排除的，原因中有路径，以及已知时的类型、程序集与所属 Mod；读回检查时排除的，原因为读回时的错误。这次存档涉及的 Mod 写在含 `could not be stored` 的一行。
 
 加强版 0.7.1 及以前，以上情况都使整次存档失败。
 
 另外：
 
-- 加强版前置清单中的两个联动 Mod（Pen 的移液枪 `Pen_mod_pipette`、原版枪械拓展 `vanilla_gun_expansion`）没有遵守规范。加强版随包带着它们的字段表，按构建时安装的版本生成；玩家装的版本与之不同时，按上表处理，窗口中同样列出。公司增强（`CorpPresence`）在加强版 0.7.1 及以前也是这样的联动；加强版 0.8.0 起不再支持它，在公司增强遵守规范之前，它的对象与其他没有遵守规范的 Mod 一样按上表处理。
+- 前置声明与快照适配分别生效。请为自己的程序集提供字段表和适配。
 - 交出了适配、但适配没有被接受的 Mod（第 10 节），按不遵守规范处理。
-- 游戏本身的代码与加强版随包的字段表不一致时（游戏更新后、加强版按新构建发版之前），整次存档失败，与 0.7.1 相同。
+- 旧加强版在游戏字段表不匹配时会使存档失败。F5 存档 2.0.0 在这种情况下停用快照，普通存档仍按其原有条件执行。
 
 ## 4. 频道与消息
 
-在你的 Mod 的 `Init` 或 `OnEnable` 中监听：
+在你的 Mod 的 `Init` 或 `OnEnable` 中登记两个监听器，处理函数可以相同。
 
 ```csharp
 ModHelper.OnMessage("<你的 Mod ID>", "F5SnapshotSave:snapshot.v1.adapters", OnAdapters);
+ModHelper.OnMessage("<你的 Mod ID>", "F5ForceSave:snapshot.v1.adapters", OnAdapters);
 
 static void OnAdapters(string sender, object payload) { ... }   // Action<string, object>
 ```
 
-加强版用 `ModHelper.SendMessage("F5SnapshotSave", "snapshot.v1.adapters", register)` 发送。游戏以“发送方 ID:频道”为键找出监听者，在 `SendMessage` 中依次调用；监听函数抛出的异常由游戏记入日志。消息内容 `register` 是一个 `Action<object>`，即登记函数。
+发送方调用 `ModHelper.SendMessage(sender, "snapshot.v1.adapters", register)`。游戏根据发送方 ID 和频道名查找监听器，依次传入原始发送方 ID（`sender`）和登记函数（`payload`，类型为 `Action<object>`）。监听器的异常由游戏记入日志。
 
-加强版在以下时刻发这条消息（每次称为一次收集）：
+发送方在以下时刻收集适配。
 
-1. 每次用存档键开始、并通过写快照之前的检查（例如玩家在店里、没有在通话、游戏本身的代码与加强版随包的字段表一致）的存档：一次收集，写快照与存档时的读回检查都用这一次收集到的适配。
+1. 写入新快照之前。写入及随后的读回检查共用本次收集的适配。
 2. 读档时，读快照之前。读快照在 `ModHook.OnGameLoadedLate` 中进行。
 3. 快照中有附加数据时，在读档后第一次卷帘门更新、交还附加数据之前。
 
 登记函数只在这一次 `SendMessage` 执行期间有效。`SendMessage` 返回后，加强版清空它引用的内容，之后调用它不起作用。
 
-需要时可以用 `ModHelper.OffMessage` 移除监听；放贷在 `OnEnable` 中先 `OffMessage` 再 `OnMessage`，避免重复监听。
+移除监听时，分别对两个完整频道调用 `ModHelper.OffMessage`。放贷在 `OnEnable` 中先解除两项监听，再重新登记，避免重复接收消息。
 
 ## 5. 核对登记函数
 
-在 Mod 的 `Init`、`OnEnable` 期间，调用栈上没有属于已登记 Mod 的帧，这时游戏允许以任何尚未载入的 Mod 的 ID 发送消息（`ModHelper.RequireCaller`）。所以加强版载入之前，另一个 Mod 可以以 `F5SnapshotSave` 的名义在这个频道上发消息。交出适配之前，先核对登记函数属于加强版：
+启动期间，游戏允许尚未完成登记的 Mod 用尚未载入的 ID 发送消息（`ModHelper.RequireCaller`）。交出适配之前，先核对 `sender` 属于上表中的两个 ID，再核对登记方法的声明程序集属于本次发送方。以 `F5ForceSave` 名义发送的消息如果携带 `F5SnapshotSave` 的登记函数，也须拒绝。
 
 ```csharp
+if (sender != "F5SnapshotSave" && sender != "F5ForceSave")
+    return;
 var register = payload as Action<object>;
 if (register == null || register.GetInvocationList().Length != 1 || register.Target is Delegate)
     return;
 MethodInfo method = register.Method;
 if (method == null || method.DeclaringType == null
     || typeof(Delegate).IsAssignableFrom(method.DeclaringType)
-    || ModLoader.ModIdOfAssembly(method.DeclaringType.Assembly) != "F5SnapshotSave")
+    || ModLoader.ModIdOfAssembly(method.DeclaringType.Assembly) != sender)
     return;
 register(BuildAdapter());   // 每次新建一个字典
 ```
@@ -174,7 +188,7 @@ register(BuildAdapter());   // 每次新建一个字典
 - 每个函数类型正确，为单个委托，方法声明在 `assembly` 中，委托类型的 `Invoke` 与 `Target` 为委托的函数都不接受；成对的函数都有或都没有。
 - `fields` 能解析为格式 2 的字段表，其中只有一个模块，名字与 `assembly` 的名字相同，模块版本标识与游戏载入的 `assembly` 相同；每个类型键都以 `<程序集名>:` 开头。
 
-`Player.log` 中，每次游戏启动后的第一次收集（第 4 节）时，每份适配写一行（以 `[F5SnapshotSave]` 开头）：
+首次收集时，`Player.log` 中每份适配有一条记录。F5 存档的日志前缀为 `[F5ForceSave]`，旧加强版为 `[F5SnapshotSave]`。
 
 - 接受：`spec adapter accepted: mod '<ID>', assembly <名字>, module <MVID>`，有键与附加数据时后面加 `, keys`、`, extra data`。
 - 不接受：`spec adapter not accepted (mod '<ID>'): <原因>`，例如字段表属于另一次构建时为 `the field table belongs to module ..., the loaded ... is ... (made for another build)`。
@@ -202,7 +216,7 @@ register(BuildAdapter());   // 每次新建一个字典
 ```
 
 - 工具用游戏 `Probably Stolen_Data\Managed` 目录中的 `Unity.Burst.Cecil.dll` 读取 DLL 中的名字与标志，不载入、不运行这个 DLL。`-GameDir` 的默认值是我们本机的游戏目录，请传入你的游戏目录。
-- 输出格式（与加强版随包的 `Data/snapshot-schema.json` 的格式 2 相同，只含一个程序集）：
+- 字段表使用格式 2，每份文件只描述一个程序集。
 
 ```json
 {"Format":2,"Modules":{"<程序集名>":"<MVID，32 位十六进制>"},"Fields":{"<程序集名>:<完整类型名，嵌套类型用 +>":[{"Name":"...","Static":false,"ReadOnly":false,"ValueType":false,"FieldType":"..."}]}}
@@ -216,7 +230,7 @@ register(BuildAdapter());   // 每次新建一个字典
 
 - 本规范为 v1：`spec` 为 1，频道为 `snapshot.v1.adapters`。以后如有不兼容的修改，用新的频道（`snapshot.v2.adapters`），v1 保留。
 - 附加数据的记录带有规范版本 1。
-- 加强版 0.8.0 是第一个支持本规范的版本。0.7.1 及以前不发这条消息。
+- 加强版从 0.8.0 开始发送 v1 消息，1.0.0 起仅显示提醒。F5 存档从 2.0.0 开始以 `F5ForceSave` 发送 v1 消息。`spec` 仍为 1。
 - 快照记下其中用到的每个非框架程序集（包括附加数据的提供者）的模块版本标识。你的 DLL 在存档与读档之间改变时（例如你的 Mod 更新了），读档时整份快照退回旧格式数据：柜台上的顾客排在队首、对话从头开始，排队顾客重新生成；不能重新生成（第 2 节）的顾客读档后不出现。
 
 ## 14. 安全范围
@@ -259,15 +273,9 @@ using System.Reflection;
 
 namespace KeptShotgun
 {
-    // Compatibility with F5 Quick Save Plus (manifest ID F5SnapshotSave), spec v1. F5 Quick Save Plus writes the customers
-    // in the shop into the save together with everything attached to them, and rebuilds them on load. For the types, fields
-    // and methods of another mod it needs that mod's help: the game's ModReflect lets a mod reach the types of another mod
-    // only when that mod is one of its running prerequisites (ModReflect.InScope), and F5 Quick Save Plus does not list this
-    // one. So this mod hands it an adapter: the field table of this assembly and functions written here, in which ModReflect
-    // checks access for this mod (ModLoader.CallingModId takes the first frame of a mod on the call stack, which is the
-    // function's own frame). The message and the adapter carry only types of the game and of .NET, so neither mod
-    // references the other's assembly and neither is a prerequisite of the other. Without F5 Quick Save Plus the handler
-    // runs only for a message another mod sends under its ID, and FromPlus returns false for it.
+    // Both F5 Quick Save 2.x and F5 Quick Save Plus 0.x use the v1 customer snapshot adapter.
+    // The field table and callbacks below serve either sender without a dependency on its DLL.
+    // Each callback is defined in this mod so ModReflect checks access for this assembly.
     //
     // This mod attaches no objects of its own types to customers. It attaches delegates to two of its static methods as end
     // actions of game dialogue lines: Robbery.Finish (the line of a customer being robbed) and ThreatenPatch.LeaveNow (the
@@ -277,10 +285,8 @@ namespace KeptShotgun
     internal static class F5SnapshotSpec
     {
         private const string PlusId = "F5SnapshotSave";
-
-        // ModHelper.SendMessage calls the handlers registered under "<sender ID>:<channel>"; F5 Quick Save Plus sends on its
-        // channel "snapshot.v1.adapters".
-        private const string Channel = PlusId + ":snapshot.v1.adapters";
+        private const string ForceId = "F5ForceSave";
+        private const string Channel = ":snapshot.v1.adapters";
 
         // Names and flags of the fields of every type in this assembly, with the module version id of the DLL they were
         // read from, written by build.ps1 from the built DLL (F5SnapshotSave/tools/generate_spec_fields.ps1). A mod cannot
@@ -296,46 +302,46 @@ namespace KeptShotgun
         {
             try
             {
-                ModHelper.OnMessage(KeptShotgunMod.ModId, Channel, OnAdapters);
+                ModHelper.OnMessage(KeptShotgunMod.ModId, PlusId + Channel, OnAdapters);
+                ModHelper.OnMessage(KeptShotgunMod.ModId, ForceId + Channel, OnAdapters);
             }
             catch (Exception e)
             {
-                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + "subscribing to F5 Quick Save Plus failed: " + e);
+                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + "subscribing to F5 snapshot messages failed: " + e);
             }
         }
 
-        // F5 Quick Save Plus sends the message for each save it makes, before it reads a snapshot and before it gives extra
-        // data back; the payload is a registration function it makes for that one collection. During its Init and OnEnable
-        // a mod can send as any mod ID that no loaded mod has yet (ModHelper.RequireCaller), so a message on this channel
-        // can also come from a mod that poses as F5 Quick Save Plus. The adapter therefore goes only to a single function
-        // written in F5 Quick Save Plus's assembly, and every call gets a new dictionary.
+        // During startup the sender ID alone does not prove ownership. Only hand a new
+        // adapter to a registration method declared by the mod that sent this message.
         private static void OnAdapters(string sender, object payload)
         {
             try
             {
                 var register = payload as Action<object>;
-                if (!FromPlus(register))
+                if (!FromSnapshotMod(sender, register))
                     return;
                 register(Adapter(ReadFieldTable()));
             }
             catch (Exception e)
             {
-                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + "handing the adapter to F5 Quick Save Plus failed: " + e);
+                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + "handing the adapter to " + sender + " failed: " + e);
             }
         }
 
         // Delegate.Method is the method of the last entry of a multicast delegate's invocation list, so the list is checked
         // first. A delegate over a dynamic method has no declaring type. The Invoke method of a delegate type declared in
-        // F5 Quick Save Plus would run whatever another mod put into that delegate, so the function must be a method of
+        // either sender would run whatever another mod put into that delegate, so the function must be a method of
         // an ordinary type, and its target must not be a delegate.
-        private static bool FromPlus(Action<object> register)
+        private static bool FromSnapshotMod(string sender, Action<object> register)
         {
+            if (sender != PlusId && sender != ForceId)
+                return false;
             if (register == null || register.GetInvocationList().Length != 1 || register.Target is Delegate)
                 return false;
             MethodInfo method = register.Method;
             return method != null && method.DeclaringType != null
                 && !typeof(Delegate).IsAssignableFrom(method.DeclaringType)
-                && ModLoader.ModIdOfAssembly(method.DeclaringType.Assembly) == PlusId;
+                && ModLoader.ModIdOfAssembly(method.DeclaringType.Assembly) == sender;
         }
 
         // Read when the message arrives: the game finds a mod's folder only after the mod's Init and OnEnable have returned
@@ -358,7 +364,7 @@ namespace KeptShotgun
             if (problem != null && !tableProblemLogged)
             {
                 tableProblemLogged = true;
-                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + problem + "; F5 Quick Save Plus cannot use the adapter of this mod");
+                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + problem + "; the snapshot adapter is unavailable");
             }
             return text;
         }
@@ -502,11 +508,11 @@ try {
 
 ## 17. 检查清单
 
-1. `Init` 或 `OnEnable` 中用 `ModHelper.OnMessage(<你的 Mod ID>, "F5SnapshotSave:snapshot.v1.adapters", handler)` 监听。
-2. 收到消息时按第 5 节核对登记函数，不通过就返回。
+1. 在 `Init` 或 `OnEnable` 中按第 4 节监听两个完整频道。
+2. 按第 5 节核对发送方 ID 和登记方法所属程序集。核对失败就返回。
 3. 每次交出一个新建的 `Dictionary<string, object>`，必需的键都在，成对的键成对出现。
 4. 每个函数写在你的程序集中，委托类型与第 6 节完全相同，并按第 7.1 节限制类型。
 5. 构建后对要发布的 DLL 运行 `generate_spec_fields.ps1`，字段表与 DLL 一起发布；收到消息时读取字段表文字。
 6. 用键的对象：`find` 能在加强版读快照时找回同一个对象（结构为类型完全相同的值）。
 7. 用附加数据时：`loadExtra` 只写以 `owner` 为键的弱引用表。
-8. 在店里用存档键存档后，`Player.log` 中有 `spec adapter accepted: mod '<你的 Mod ID>'` 一行；顾客带着你的东西时，含 `could not be stored` 的行中没有你的 Mod。
+8. 分别用开启顾客快照的 F5 存档和支持 v1 的旧加强版测试。首次收集适配后，检查相应日志前缀下的 `spec adapter accepted: mod '<你的 Mod ID>'`。顾客带有你添加的数据时，核对 `could not be stored` 的记录中是否出现你的 Mod。

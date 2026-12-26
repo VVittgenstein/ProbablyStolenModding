@@ -1,10 +1,19 @@
-# F5 Quick Save Plus compatibility spec v1
+# F5 Quick Save and Plus customer snapshot compatibility spec v1 (draft)
 
-Applies to: F5 Quick Save Plus (manifest ID `F5SnapshotSave`, Steam Workshop [3831061477](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477)) 0.8.0 and later. Game: the built-in mod system of the released version of Probably Stolen. The statements about game interfaces were checked against Steam buildid 26525552 (game version 0.46D).
+This spec covers the built-in mod system of Probably Stolen. Both senders use the same v1 message and adapter dictionary.
+
+| Sender | Versions | Full channel |
+|---|---|---|
+| [F5 Quick Save](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | 2.0.0 and later, customer snapshots off by default | `F5ForceSave:snapshot.v1.adapters` |
+| [F5 Quick Save Plus](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477) | 0.8.0 up to but excluding 1.0.0 | `F5SnapshotSave:snapshot.v1.adapters` |
+
+`F5SnapshotSave` 1.0.0 only displays the merger notice and sends no snapshot messages. Listen on both channels. Mods that only listen on the old channel will miss registration requests from F5 Quick Save. F5 Quick Save collects adapters for new snapshots when the player enables customer snapshots. Reading an existing snapshot can also trigger a request, even with the setting off.
+
+Below, “Plus” refers to the customer snapshot feature shared by both senders. Historical notes refer to the versions indicated. The original API notes cover game version 0.46D (Steam build 26525552). Message dispatch and assembly ownership were checked again on 1.0.2.2 (build 27617545).
 
 ## 1. Overview
 
-When the player presses the save key, F5 Quick Save Plus ("Plus" below) writes the customer at the counter, the waiting customers and the chemical feedback customers into the save, object by object and field by field, together with the current conversation, the haggling state and what other mods have added to the customers. After loading, it makes these objects again and puts the customers back where they were. The chemical feedback customers are the customers in the game's chemical feedback list (`StoreClientManager.chemicalFeedbackStack`): customers who come back after a chemical sale with a complaint or to buy again. The game adds customers to this list only when the shop opens (`PlayerStore.OnShutterOpened`), and in the same call it adds every customer in the list to the line and clears the list; so when the save key is pressed, the list is empty unless a mod has added customers to it. When a customer in this list carries something Plus cannot store, the save is refused (section 3).
+When writing a snapshot, Plus records the customer at the counter, the waiting customers, the current conversation, the haggling state and data added by other mods, object by object and field by field. On load it rebuilds these objects and restores the customers to their positions. This includes the chemical feedback list (`StoreClientManager.chemicalFeedbackStack`) of customers returning after a chemical sale to complain or buy again. When the shop opens (`PlayerStore.OnShutterOpened`), the game moves these customers to the queue and clears the list. Other mods may also add customers to this list.
 
 Of the types of other mods, Plus itself can read and write only those of the mods in its prerequisite list: the game's `ModReflect` lets a mod reach only the types of the game, of itself, of the running mods in its prerequisite list and of the UI namespaces (`ModReflect.InScope`). The game's mod scanner counts "listing the fields of a type obtained at run time" as the `reflection-external` capability, so the field list of a mod has to be made from its DLL at build time.
 
@@ -12,7 +21,7 @@ With this spec, another mod hands Plus its own field table and a set of read and
 
 - has what it adds to customers saved and loaded by Plus as it is, within the limits this spec describes;
 - after an update only makes its field table again at build time; Plus needs no new release;
-- needs no reference to Plus, no prerequisite on Plus and no capability. The message and the adapter carry only game and .NET types. Without Plus installed, Plus sends no message; the handler then runs only when another mod sends on this channel under Plus's ID (section 5), and the check of section 5 returns without handing over an adapter.
+- needs no assembly reference to either sender, prerequisite or capability. The message and adapter use only game and .NET types. Check each request as described in section 5.
 
 A mod that adds none of its own objects or code to customers, the conversation or the counter items needs to do nothing.
 
@@ -33,6 +42,8 @@ A mod that adds none of its own objects or code to customers, the conversation o
 
 ## 3. Mods that do not follow the spec
 
+The table below describes how legacy Plus handles snapshot failures. If a snapshot is unavailable, F5 Quick Save 2.0.0 still checks whether it can make an ordinary F5 save. See section 10 to check whether the sender accepted your adapter.
+
 While the snapshot is written, some objects may not be storable, for example: a type without a field table; a type whose field table does not match the loaded DLL; a type or method that would not be found on load (for example a delegate to a method of a mod, an enum value or a `Type` value of it); a scene object. Plus handles such an object by the place where it was first reached:
 
 | Place | Handling |
@@ -43,51 +54,54 @@ While the snapshot is written, some objects may not be storable, for example: a 
 
 - An object shared by several customers belongs to the first customer that reached it; after leaving that customer out, Plus writes again until nothing fails.
 - After writing, Plus reads the snapshot back once as before; if that fails, it checks the customers one by one and leaves out a waiting customer that cannot be read back too.
-- The first time after each game start that a mod causes a customer to be left out or a save to be refused, Plus opens a window after the save notice that names the mod (the `Name` in its manifest) and shows the address of Plus's Workshop page. The mod named is `ModLoader.ModIdOfAssembly` of the assembly of the type that made the object not storable: the object's own type, or for example a base type without a field table, the type that declares a delegate's method, the enum type of an enum value, the type that a `Type` value names, or the type of a collection's comparer; when `saveExtra` throws, the mod of that adapter; when the read-back check fails, the mods of the types that could not be read back.
-- `Player.log` has a line for every customer left out (starting with `[F5SnapshotSave]` and containing `left out of the snapshot`) with the place in line, the customer type (ID) and the reason. For a customer left out while the snapshot was written, the reason gives the path and, where known, the type, its assembly and its mod; for a customer left out by the read-back check, the reason gives the errors of reading it back. The mods involved in the save are named in a line containing `could not be stored`.
+- The first time after each game start that a mod causes a customer to be left out or a save to be refused, Plus opens a window after the save notice that names the mod (the `Name` in its manifest) and shows the sender's Workshop URL. The mod named is `ModLoader.ModIdOfAssembly` of the assembly of the type that made the object not storable: the object's own type, or for example a base type without a field table, the type that declares a delegate's method, the enum type of an enum value, the type that a `Type` value names, or the type of a collection's comparer; when `saveExtra` throws, the mod of that adapter; when the read-back check fails, the mods of the types that could not be read back.
+- `Player.log` has a line for every customer left out (starting with `[F5ForceSave]` or `[F5SnapshotSave]` and containing `left out of the snapshot`) with the place in line, the customer type (ID) and the reason. For a customer left out while the snapshot was written, the reason gives the path and, where known, the type, its assembly and its mod; for a customer left out by the read-back check, the reason gives the errors of reading it back. The mods involved in the save are named in a line containing `could not be stored`.
 
 Up to Plus 0.7.1, each of these cases made the whole save fail.
 
 Also:
 
-- The two integrations in Plus's prerequisite list (Pen's Pipette `Pen_mod_pipette`, Vanilla Gun Expansion `vanilla_gun_expansion`) do not follow the spec. Plus ships their field tables, made from the versions installed when Plus was built; when the player's version differs, the table above applies and the window names them too. CorpPresence (`CorpPresence`) was a third such integration up to Plus 0.7.1; Plus 0.8.0 no longer supports it, and until CorpPresence follows the spec, its objects are handled by the table above like those of any mod that does not follow the spec.
+- Listing a prerequisite and providing a snapshot adapter are separate steps. Supply a field table and adapter for your own assembly.
 - A mod that hands over an adapter that is not accepted (section 10) is handled like a mod that does not follow the spec.
-- When the game's own code differs from the field table Plus ships (after a game update, before Plus is released for the new build), the whole save fails, as in 0.7.1.
+- With older versions of Plus, a mismatch between the game and its field table causes the save to fail. F5 Quick Save 2.0.0 disables snapshots in this case. Ordinary saves remain available under their usual conditions.
 
 ## 4. Channel and message
 
-Listen in your mod's `Init` or `OnEnable`:
+Register listeners for both channels in `Init` or `OnEnable`. They can share one handler.
 
 ```csharp
 ModHelper.OnMessage("<your mod ID>", "F5SnapshotSave:snapshot.v1.adapters", OnAdapters);
+ModHelper.OnMessage("<your mod ID>", "F5ForceSave:snapshot.v1.adapters", OnAdapters);
 
 static void OnAdapters(string sender, object payload) { ... }   // Action<string, object>
 ```
 
-Plus sends with `ModHelper.SendMessage("F5SnapshotSave", "snapshot.v1.adapters", register)`. The game finds the listeners by the key "sender ID:channel" and calls them one after another inside `SendMessage`; an exception thrown by a listener is logged by the game. The payload `register` is an `Action<object>`, the registration function.
+The sender calls `ModHelper.SendMessage(sender, "snapshot.v1.adapters", register)`. The game looks up listeners by sender ID and channel, then calls each with the original ID (`sender`) and the registration function (`payload`, an `Action<object>`). The game logs exceptions thrown by listeners.
 
-Plus sends this message at these moments (each one is called a collection):
+The sender collects adapters at the following points.
 
-1. Each save started with the save key, once it has passed the checks made before the snapshot is written (for example: the player is in the shop, no phone call is running, and the game's code matches the field table Plus ships): one collection; writing the snapshot and the read-back check of the save use the adapters of this collection.
+1. Before writing a new snapshot. The write and its read-back check share the same collection.
 2. On load, before the snapshot is read. The snapshot is read in `ModHook.OnGameLoadedLate`.
 3. When the snapshot has extra data: at the first shutter update after loading, before the extra data is given back.
 
 The registration function works only while this one `SendMessage` runs. When `SendMessage` returns, Plus clears what it references, and calling it later does nothing.
 
-A listener can be removed with `ModHelper.OffMessage` where needed; Moneylending calls `OffMessage` before `OnMessage` in `OnEnable` so that it does not listen twice.
+To unsubscribe, call `ModHelper.OffMessage` for each full channel. In `OnEnable`, Moneylending removes both subscriptions before registering again to avoid duplicate deliveries.
 
 ## 5. Checking the registration function
 
-During a mod's `Init` and `OnEnable`, the call stack has no frame of a registered mod, and the game then lets code send under any mod ID that no loaded mod has (`ModHelper.RequireCaller`). So before Plus is loaded, another mod can send on this channel under the name `F5SnapshotSave`. Before handing over your adapter, check that the registration function belongs to Plus:
+During startup the game allows a mod that has yet to register to send under an unloaded ID (`ModHelper.RequireCaller`). Check that `sender` is one of the two IDs above, then match the assembly declaring the registration method to that specific sender. For example, reject a request from `F5ForceSave` carrying a registration method from `F5SnapshotSave`.
 
 ```csharp
+if (sender != "F5SnapshotSave" && sender != "F5ForceSave")
+    return;
 var register = payload as Action<object>;
 if (register == null || register.GetInvocationList().Length != 1 || register.Target is Delegate)
     return;
 MethodInfo method = register.Method;
 if (method == null || method.DeclaringType == null
     || typeof(Delegate).IsAssignableFrom(method.DeclaringType)
-    || ModLoader.ModIdOfAssembly(method.DeclaringType.Assembly) != "F5SnapshotSave")
+    || ModLoader.ModIdOfAssembly(method.DeclaringType.Assembly) != sender)
     return;
 register(BuildAdapter());   // a new dictionary every time
 ```
@@ -174,7 +188,7 @@ Plus checks every adapter when it receives it:
 - Every function has the right type, is a single delegate, has its method declared in `assembly`, is not the `Invoke` of a delegate type and has no delegate as its `Target`; paired functions are both present or both absent.
 - `fields` parses as a field table of format 2 with exactly one module, whose name is the name of `assembly` and whose MVID is the one of the `assembly` the game loaded; every type key starts with `<assembly name>:`.
 
-In `Player.log`, each adapter gets one line per game start (starting with `[F5SnapshotSave]`), written at the first collection after the game starts (section 4):
+At the first collection after launch, each adapter gets a line in `Player.log`. Look for `[F5ForceSave]` for F5 Quick Save and `[F5SnapshotSave]` for legacy Plus.
 
 - Accepted: `spec adapter accepted: mod '<ID>', assembly <name>, module <MVID>`, followed by `, keys` and `, extra data` when the adapter has them.
 - Not accepted: `spec adapter not accepted (mod '<ID>'): <reason>`; for a field table of another build, for example `the field table belongs to module ..., the loaded ... is ... (made for another build)`.
@@ -202,7 +216,7 @@ The field table is made from the built DLL with the tool we provide. The tool is
 ```
 
 - The tool reads names and flags from the DLL with `Unity.Burst.Cecil.dll` from the game's `Probably Stolen_Data\Managed` folder; it does not load or run the DLL. The default of `-GameDir` is the game folder on our machine; pass yours.
-- Output (the same format 2 as `Data/snapshot-schema.json` that Plus ships, restricted to one assembly):
+- Each field table uses format 2 and describes a single assembly.
 
 ```json
 {"Format":2,"Modules":{"<assembly name>":"<MVID, 32 hex digits>"},"Fields":{"<assembly name>:<full type name, nested types with +>":[{"Name":"...","Static":false,"ReadOnly":false,"ValueType":false,"FieldType":"..."}]}}
@@ -216,7 +230,7 @@ The field table is made from the built DLL with the tool we provide. The tool is
 
 - This is spec v1: `spec` is 1 and the channel is `snapshot.v1.adapters`. An incompatible change will use a new channel (`snapshot.v2.adapters`); v1 stays.
 - Extra data records carry the spec version 1.
-- Plus 0.8.0 is the first version that supports this spec. Version 0.7.1 and earlier do not send the message.
+- Plus first sent v1 messages in 0.8.0. Version 1.0.0 only shows the merger notice. F5 Quick Save sends v1 messages under `F5ForceSave` starting with 2.0.0. The `spec` value remains 1.
 - A snapshot records the MVID of every non-framework assembly it uses (including providers of extra data). When your DLL changes between saving and loading (for example after an update of your mod), the whole snapshot falls back to the legacy data on load: the customer at the counter waits first in line and starts over, and the waiting customers are created anew; a customer whose type cannot be created anew (section 2) does not come back.
 
 ## 14. Security scope
@@ -259,15 +273,9 @@ using System.Reflection;
 
 namespace KeptShotgun
 {
-    // Compatibility with F5 Quick Save Plus (manifest ID F5SnapshotSave), spec v1. F5 Quick Save Plus writes the customers
-    // in the shop into the save together with everything attached to them, and rebuilds them on load. For the types, fields
-    // and methods of another mod it needs that mod's help: the game's ModReflect lets a mod reach the types of another mod
-    // only when that mod is one of its running prerequisites (ModReflect.InScope), and F5 Quick Save Plus does not list this
-    // one. So this mod hands it an adapter: the field table of this assembly and functions written here, in which ModReflect
-    // checks access for this mod (ModLoader.CallingModId takes the first frame of a mod on the call stack, which is the
-    // function's own frame). The message and the adapter carry only types of the game and of .NET, so neither mod
-    // references the other's assembly and neither is a prerequisite of the other. Without F5 Quick Save Plus the handler
-    // runs only for a message another mod sends under its ID, and FromPlus returns false for it.
+    // Both F5 Quick Save 2.x and F5 Quick Save Plus 0.x use the v1 customer snapshot adapter.
+    // The field table and callbacks below serve either sender without a dependency on its DLL.
+    // Each callback is defined in this mod so ModReflect checks access for this assembly.
     //
     // This mod attaches no objects of its own types to customers. It attaches delegates to two of its static methods as end
     // actions of game dialogue lines: Robbery.Finish (the line of a customer being robbed) and ThreatenPatch.LeaveNow (the
@@ -277,10 +285,8 @@ namespace KeptShotgun
     internal static class F5SnapshotSpec
     {
         private const string PlusId = "F5SnapshotSave";
-
-        // ModHelper.SendMessage calls the handlers registered under "<sender ID>:<channel>"; F5 Quick Save Plus sends on its
-        // channel "snapshot.v1.adapters".
-        private const string Channel = PlusId + ":snapshot.v1.adapters";
+        private const string ForceId = "F5ForceSave";
+        private const string Channel = ":snapshot.v1.adapters";
 
         // Names and flags of the fields of every type in this assembly, with the module version id of the DLL they were
         // read from, written by build.ps1 from the built DLL (F5SnapshotSave/tools/generate_spec_fields.ps1). A mod cannot
@@ -296,46 +302,46 @@ namespace KeptShotgun
         {
             try
             {
-                ModHelper.OnMessage(KeptShotgunMod.ModId, Channel, OnAdapters);
+                ModHelper.OnMessage(KeptShotgunMod.ModId, PlusId + Channel, OnAdapters);
+                ModHelper.OnMessage(KeptShotgunMod.ModId, ForceId + Channel, OnAdapters);
             }
             catch (Exception e)
             {
-                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + "subscribing to F5 Quick Save Plus failed: " + e);
+                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + "subscribing to F5 snapshot messages failed: " + e);
             }
         }
 
-        // F5 Quick Save Plus sends the message for each save it makes, before it reads a snapshot and before it gives extra
-        // data back; the payload is a registration function it makes for that one collection. During its Init and OnEnable
-        // a mod can send as any mod ID that no loaded mod has yet (ModHelper.RequireCaller), so a message on this channel
-        // can also come from a mod that poses as F5 Quick Save Plus. The adapter therefore goes only to a single function
-        // written in F5 Quick Save Plus's assembly, and every call gets a new dictionary.
+        // During startup the sender ID alone does not prove ownership. Only hand a new
+        // adapter to a registration method declared by the mod that sent this message.
         private static void OnAdapters(string sender, object payload)
         {
             try
             {
                 var register = payload as Action<object>;
-                if (!FromPlus(register))
+                if (!FromSnapshotMod(sender, register))
                     return;
                 register(Adapter(ReadFieldTable()));
             }
             catch (Exception e)
             {
-                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + "handing the adapter to F5 Quick Save Plus failed: " + e);
+                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + "handing the adapter to " + sender + " failed: " + e);
             }
         }
 
         // Delegate.Method is the method of the last entry of a multicast delegate's invocation list, so the list is checked
         // first. A delegate over a dynamic method has no declaring type. The Invoke method of a delegate type declared in
-        // F5 Quick Save Plus would run whatever another mod put into that delegate, so the function must be a method of
+        // either sender would run whatever another mod put into that delegate, so the function must be a method of
         // an ordinary type, and its target must not be a delegate.
-        private static bool FromPlus(Action<object> register)
+        private static bool FromSnapshotMod(string sender, Action<object> register)
         {
+            if (sender != PlusId && sender != ForceId)
+                return false;
             if (register == null || register.GetInvocationList().Length != 1 || register.Target is Delegate)
                 return false;
             MethodInfo method = register.Method;
             return method != null && method.DeclaringType != null
                 && !typeof(Delegate).IsAssignableFrom(method.DeclaringType)
-                && ModLoader.ModIdOfAssembly(method.DeclaringType.Assembly) == PlusId;
+                && ModLoader.ModIdOfAssembly(method.DeclaringType.Assembly) == sender;
         }
 
         // Read when the message arrives: the game finds a mod's folder only after the mod's Init and OnEnable have returned
@@ -358,7 +364,7 @@ namespace KeptShotgun
             if (problem != null && !tableProblemLogged)
             {
                 tableProblemLogged = true;
-                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + problem + "; F5 Quick Save Plus cannot use the adapter of this mod");
+                UnityEngine.Debug.LogWarning(KeptShotgunMod.LogPrefix + problem + "; the snapshot adapter is unavailable");
             }
             return text;
         }
@@ -502,11 +508,11 @@ try {
 
 ## 17. Checklist
 
-1. Listen with `ModHelper.OnMessage(<your mod ID>, "F5SnapshotSave:snapshot.v1.adapters", handler)` in `Init` or `OnEnable`.
-2. When the message arrives, check the registration function as in section 5 and return if the check fails.
+1. Register both full channels in `Init` or `OnEnable` as in section 4.
+2. Check the sender ID and the assembly declaring the registration method as in section 5. Return on any mismatch.
 3. Hand over a new `Dictionary<string, object>` every time, with all required keys and paired keys in pairs.
 4. Write every function in your assembly, with exactly the delegate type of section 6, and restrict the types as in section 7.1.
 5. After building, run `generate_spec_fields.ps1` on the DLL you ship and ship the table with it; read the table's text when the message arrives.
 6. For objects with keys: `find` returns the same object (for a struct, a value of exactly that type) when Plus reads the snapshot.
 7. With extra data: `loadExtra` writes only to weak-keyed tables keyed by `owner`.
-8. After a save made with the save key in the shop, `Player.log` has a line `spec adapter accepted: mod '<your mod ID>'`; with customers carrying your objects, no line containing `could not be stored` names your mod.
+8. Test separately with customer snapshots enabled in F5 Quick Save and with a v1 version of Plus. After the first collection, look for `spec adapter accepted: mod '<your mod ID>'` under the corresponding log prefix. When customers carry your data, check that no `could not be stored` entry names your mod.

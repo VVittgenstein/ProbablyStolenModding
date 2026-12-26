@@ -5,15 +5,9 @@ using System.Reflection;
 
 namespace GunsmithExpansion
 {
-    // Compatibility with F5 Quick Save Plus (manifest ID F5SnapshotSave), spec v1. F5 Quick Save Plus writes the customers
-    // in the shop into the save together with everything attached to them, and rebuilds them on load. For the types, fields
-    // and methods of another mod it needs that mod's help: the game's ModReflect lets a mod reach the types of another mod
-    // only when that mod is one of its running prerequisites (ModReflect.InScope), and F5 Quick Save Plus does not list this
-    // one. So this mod hands it an adapter: the field table of this assembly and functions written here, in which ModReflect
-    // checks access for this mod (ModLoader.CallingModId takes the first frame of a mod on the call stack, which is the
-    // function's own frame). The message and the adapter carry only types of the game and of .NET, so neither mod
-    // references the other's assembly and neither is a prerequisite of the other. Without F5 Quick Save Plus the handler
-    // runs only for a message another mod sends under its ID, and FromPlus returns false for it.
+    // Both F5 Quick Save 2.x and F5 Quick Save Plus 0.x use the v1 customer snapshot adapter.
+    // The field table and callbacks below serve either sender without a dependency on its DLL.
+    // Each callback is defined in this mod so ModReflect checks access for this assembly.
     //
     // What of this mod reaches customers: gun orders of its own types (RepairOrders.RepairOrder with its plan and the
     // customer's other guns, Reservations.PickupOrder with its reservation); the objects behind the actions it puts on
@@ -24,10 +18,8 @@ namespace GunsmithExpansion
     internal static class F5SnapshotSpec
     {
         private const string PlusId = "F5SnapshotSave";
-
-        // ModHelper.SendMessage calls the handlers registered under "<sender ID>:<channel>"; F5 Quick Save Plus sends on its
-        // channel "snapshot.v1.adapters".
-        private const string Channel = PlusId + ":snapshot.v1.adapters";
+        private const string ForceId = "F5ForceSave";
+        private const string Channel = ":snapshot.v1.adapters";
 
         // Names and flags of the fields of every type in this assembly, with the module version id of the DLL they were
         // read from, written by build.ps1 from the built DLL (F5SnapshotSave/tools/generate_spec_fields.ps1). A mod cannot
@@ -50,46 +42,46 @@ namespace GunsmithExpansion
         {
             try
             {
-                ModHelper.OnMessage(GunsmithMod.ModId, Channel, OnAdapters);
+                ModHelper.OnMessage(GunsmithMod.ModId, PlusId + Channel, OnAdapters);
+                ModHelper.OnMessage(GunsmithMod.ModId, ForceId + Channel, OnAdapters);
             }
             catch (Exception e)
             {
-                GunsmithMod.Warn("subscribing to F5 Quick Save Plus failed: " + e);
+                GunsmithMod.Warn("subscribing to F5 snapshot messages failed: " + e);
             }
         }
 
-        // F5 Quick Save Plus sends the message for each save it makes, before it reads a snapshot and before it gives extra
-        // data back; the payload is a registration function it makes for that one collection. During its Init and OnEnable
-        // a mod can send as any mod ID that no loaded mod has yet (ModHelper.RequireCaller), so a message on this channel
-        // can also come from a mod that poses as F5 Quick Save Plus. The adapter therefore goes only to a single function
-        // written in F5 Quick Save Plus's assembly, and every call gets a new dictionary.
+        // During startup the sender ID alone does not prove ownership. Only hand a new
+        // adapter to a registration method declared by the mod that sent this message.
         private static void OnAdapters(string sender, object payload)
         {
             try
             {
                 var register = payload as Action<object>;
-                if (!FromPlus(register))
+                if (!FromSnapshotMod(sender, register))
                     return;
                 register(Adapter(ReadFieldTable()));
             }
             catch (Exception e)
             {
-                GunsmithMod.Warn("handing the adapter to F5 Quick Save Plus failed: " + e);
+                GunsmithMod.Warn("handing the adapter to " + sender + " failed: " + e);
             }
         }
 
         // Delegate.Method is the method of the last entry of a multicast delegate's invocation list, so the list is checked
         // first. A delegate over a dynamic method has no declaring type. The Invoke method of a delegate type declared in
-        // F5 Quick Save Plus would run whatever another mod put into that delegate, so the function must be a method of
+        // either sender would run whatever another mod put into that delegate, so the function must be a method of
         // an ordinary type, and its target must not be a delegate.
-        private static bool FromPlus(Action<object> register)
+        private static bool FromSnapshotMod(string sender, Action<object> register)
         {
+            if (sender != PlusId && sender != ForceId)
+                return false;
             if (register == null || register.GetInvocationList().Length != 1 || register.Target is Delegate)
                 return false;
             MethodInfo method = register.Method;
             return method != null && method.DeclaringType != null
                 && !typeof(Delegate).IsAssignableFrom(method.DeclaringType)
-                && ModLoader.ModIdOfAssembly(method.DeclaringType.Assembly) == PlusId;
+                && ModLoader.ModIdOfAssembly(method.DeclaringType.Assembly) == sender;
         }
 
         // Read when the message arrives: the game finds a mod's folder only after the mod's Init and OnEnable have returned
@@ -112,7 +104,7 @@ namespace GunsmithExpansion
             if (problem != null && !tableProblemLogged)
             {
                 tableProblemLogged = true;
-                GunsmithMod.Warn(problem + "; F5 Quick Save Plus cannot use the adapter of this mod");
+                GunsmithMod.Warn(problem + "; the snapshot adapter is unavailable");
             }
             return text;
         }

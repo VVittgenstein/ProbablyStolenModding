@@ -31,27 +31,6 @@ namespace F5ForceSave
             return true;
         }
 
-        // Use only complete, independently dated saves as negative evidence. Preserve malformed markers.
-        internal static bool ConfirmedNonQuick(PlayerStore store, int day)
-        {
-            if (store == null || day <= 0 || (int)store.storeState < 0 || (int)store.storeState > 2) return false;
-            var data = store.modData;
-            if (data == null) return true;
-            bool hasDay = data.TryGetValue(LegacyPrefix + "day", out string dayText);
-            bool hasState = data.TryGetValue(LegacyPrefix + "state", out string stateText);
-            if (!hasDay && !hasState)
-            {
-                foreach (string key in data.Keys)
-                    if (key.StartsWith(Snap, StringComparison.Ordinal) || key.StartsWith(LegacyPrefix, StringComparison.Ordinal))
-                        return false;
-                return true;
-            }
-            if (data.TryGetValue(Snap + "day", out string snapshotDay) &&
-                (!Integer(snapshotDay, out int snapDay) || snapDay <= 0 || snapDay == day)) return false;
-            return Integer(dayText, out int savedDay) && savedDay > 0 && Integer(stateText, out int state) &&
-                state >= 0 && state <= 2 && (day != savedDay || (int)store.storeState != state);
-        }
-
         internal static int Waiting(Dictionary<string, string> data, int day, int state, DateTime time)
         {
             if (data == null || !data.TryGetValue(LegacyPrefix + "customerQueue", out string encoded) ||

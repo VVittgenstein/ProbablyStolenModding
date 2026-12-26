@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Compiles F5ForceSave.dll against the installed game's assemblies and installs the mod
-    (manifest.xml + DLL) into <GameDir>\Mods\F5ForceSave.
+    (manifest.xml + DLL + schema) into <GameDir>\Mods\F5ForceSave.
 
 .DESCRIPTION
     Uses the C# compiler (csc.dll) of the newest .NET SDK found through `dotnet --list-sdks`.
@@ -13,7 +13,7 @@
     Game installation directory.
 
 .PARAMETER OutDir
-    Folder that receives manifest.xml and the DLL. Defaults to <GameDir>\Mods\F5ForceSave.
+    Folder that receives manifest.xml, the DLL and Data/snapshot-schema.json. Defaults to <GameDir>\Mods\F5ForceSave.
 #>
 param(
     [string]$GameDir = 'E:\SteamLibrary\steamapps\common\Probably Stolen',
@@ -51,9 +51,12 @@ try {
     & $dotnet $csc -noconfig "@$rsp"
     if ($LASTEXITCODE -ne 0) { throw "csc exited with code $LASTEXITCODE." }
 
-    New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+    $schema = Join-Path $staging 'snapshot-schema.json'
+    & (Join-Path $PSScriptRoot 'tools/generate_snapshot_schema.ps1') -GameDir $GameDir -SnapshotDll $dll -Out $schema
+    New-Item -ItemType Directory -Force -Path (Join-Path $OutDir 'Data') | Out-Null
     Copy-Item -LiteralPath $dll -Destination (Join-Path $OutDir "$modName.dll") -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'manifest.xml') -Destination (Join-Path $OutDir 'manifest.xml') -Force
+    Copy-Item -LiteralPath $schema -Destination (Join-Path $OutDir 'Data/snapshot-schema.json') -Force
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $OutDir "$modName.dll")).Hash
     Write-Host "Installed $modName to $OutDir"
     Write-Host "SHA256 $modName.dll: $hash"

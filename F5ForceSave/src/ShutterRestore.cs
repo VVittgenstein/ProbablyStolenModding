@@ -7,30 +7,7 @@ namespace F5ForceSave
     {
         private static StoreShutterButton moving;
         private static bool closing;
-        internal static bool InEntry;
-        internal static bool SkipMorningReport;
-
-        internal static void Reset()
-        {
-            moving = null;
-            InEntry = false;
-            SkipMorningReport = false;
-        }
-
-        internal static PlayerStore.StoreState? Certified(PlayerStore.StoreState live, int day, int markerDay, int markerState)
-        {
-            if (day < 0 || day != markerDay || markerState != (int)live) return null;
-            if (live == PlayerStore.StoreState.OPEN || live == PlayerStore.StoreState.CLOSED) return live;
-            return null;
-        }
-
-        internal static PlayerStore.StoreState? ReadState(PlayerStore.StoreState live, int day)
-        {
-            const string owner = "F5ForceSave";
-            int markerDay = ModHelper.GetModDataInt(owner, "save.day", -1);
-            int markerState = ModHelper.GetModDataInt(owner, "save.state", -1);
-            return Certified(live, day, markerDay, markerState);
-        }
+        internal static void Reset() { moving = null; }
 
         internal static void Observe(StoreShutterButton door, bool isClosed)
         {
@@ -50,15 +27,6 @@ namespace F5ForceSave
             return false;
         }
 
-        internal static void OpenView(StoreShutterButton door, ref bool isClosed)
-        {
-            if (!PlayerStore.HasInstance || PlayerStore.Instance.storeState != PlayerStore.StoreState.OPEN ||
-                door.shutterGameObject == null || door.blockerGameObject == null || door.blockerMaskObject == null) return;
-            door.shutterGameObject.transform.position = door.endPosition;
-            door.blockerGameObject.transform.localPosition = door.blockerEndPosition;
-            door.blockerMaskObject.gameObject.SetActive(false);
-            isClosed = false;
-        }
     }
 
     [HarmonyPatch(typeof(StoreShutterButton), nameof(StoreShutterButton.ToggleShutterDoor))]

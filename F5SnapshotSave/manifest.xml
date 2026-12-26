@@ -1,22 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Manifest>
   <ID>F5SnapshotSave</ID>
-  <Name>F5 存档加强版（预览版） F5 Quick Save Plus (Preview)</Name>
+  <Name>F5 存档加强版（合并提醒） F5 Quick Save Plus (Merger Notice)</Name>
   <Author>dwqadad123</Author>
-  <ModVersion>0.9.2</ModVersion>
-  <Description>预览版。在店里按 F5 立即存档，柜台上有顾客时也可以；读档后顾客、对话和讨价还价回到按 F5 的那一刻（排队顾客带着其他 Mod 加上的、本 Mod 存不下的东西时，读档后重新生成，无法生成的不再出现）；按 F8 读取最新存档；按 F7 读取最后一次 F5 存档。Preview. Press F5 in the shop to save right away, also with a customer at the counter; loading brings the customer, the conversation and the haggling back to the moment you pressed F5 (a waiting customer carrying something another mod added that this mod cannot store is created anew after loading; one that cannot be created does not come back); press F8 to load the latest save; press F7 to load the last F5 save. Предварительная версия. Нажмите F5 в магазине, чтобы сразу сохраниться, даже когда у прилавка клиент; после загрузки клиент, разговор и переговоры о цене возвращаются к моменту нажатия F5 (клиент в очереди, у которого есть добавленное другим модом и не сохраняемое этим модом, после загрузки создаётся заново; если его создать нельзя, он не возвращается); F8 загружает последнее сохранение; F7 загружает последнее сохранение F5.</Description>
+  <ModVersion>1.0.0</ModVersion>
+  <Description>加强版已并入 F5 存档。本版本只在主菜单显示合并提醒。请在 F5 存档 2.0.0 或更高版本的设置中开启“顾客快照”。 F5 Quick Save Plus has merged into F5 Quick Save. This version only shows a notice in the main menu. Enable customer snapshots in F5 Quick Save 2.0.0 or later. Функции F5 Quick Save Plus теперь входят в F5 Quick Save. Эта версия только показывает уведомление в главном меню. Включите снимки клиентов в настройках F5 Quick Save версии 2.0.0 или новее.</Description>
   <GameVersions>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
   </GameVersions>
-  <Prerequisites>
-    <Mod>Pen_mod_pipette</Mod>
-    <Mod>vanilla_gun_expansion</Mod>
-    <Mod>faucet_filter</Mod>
-  </Prerequisites>
+  <Prerequisites/>
   <Assemblies>
     <Assembly>F5SnapshotSave.dll</Assembly>
   </Assemblies>
-  <Capabilities>
-    <Capability>files</Capability>
-  </Capabilities>
+  <Capabilities/>
 </Manifest>

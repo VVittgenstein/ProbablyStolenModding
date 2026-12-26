@@ -15,10 +15,10 @@ namespace F5ForceSave
             "perf.shop-optimizer", "local.LateGameTurbo"
         };
         private static readonly int[] Overlap = {
-            PerfCoordinator.SoldLoad | PerfCoordinator.SoldCompact, PerfCoordinator.SoldLoad | PerfCoordinator.SoldCompact,
+            PerfCoordinator.SoldLoad | PerfCoordinator.SoldCompact | PerfCoordinator.Encode, PerfCoordinator.SoldLoad | PerfCoordinator.SoldCompact | PerfCoordinator.Encode,
             PerfCoordinator.SoldLoad, PerfCoordinator.SoldLoad,
-            PerfCoordinator.SoldLoad | PerfCoordinator.GridSlots, PerfCoordinator.SoldLoad | PerfCoordinator.GridSlots,
-            PerfCoordinator.SoldLoad, PerfCoordinator.SoldLoad | PerfCoordinator.SoldCompact | PerfCoordinator.GridSlots
+            PerfCoordinator.SoldLoad, PerfCoordinator.SoldLoad,
+            PerfCoordinator.SoldLoad, PerfCoordinator.SoldLoad | PerfCoordinator.SoldCompact | PerfCoordinator.Encode
         };
         private static float nextMenuCheck;
         private static int lastYield;
@@ -39,6 +39,7 @@ namespace F5ForceSave
             {
                 if ((enabledMask & Overlap[i]) == 0 || !ModHelper.IsModRunning(Ids[i])) continue;
                 yield |= Overlap[i];
+                PerfCoordinator.Yield(enabledMask & Overlap[i], Ids[i], "overlapping performance mod");
                 if (names != null) names.Add(DisplayName(Ids[i]));
             }
             return enabledMask & yield;
@@ -111,8 +112,6 @@ namespace F5ForceSave
                 bool shown = false;
                 try { shown = Show(names); }
                 finally { if (!shown) domain.SetData(Shown, null); }
-                if (!shown) return;
-                UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "performance overlap: " + string.Join(", ", names.ToArray()));
             }
             catch (Exception e) { UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "performance notice: " + e.Message); }
         }
@@ -132,9 +131,9 @@ namespace F5ForceSave
             "Similar performance mod detected",
             "Обнаружен похожий мод оптимизации"), layer);
                 b.SetSize(940f, 560f).Center().SetCloseOnEscape(true);
-                string body = Text.T("检测到以下同类性能优化 Mod 已启用：{mods}。\n\n为避免重复补丁冲突，本 Mod 已自动避让与其重叠的优化子项。如有冲突或需要单独调整，请前往主菜单 Mod 面板中“{modName}”设置的“性能优化”分组，单独开启或关闭 4 项性能优化设置。",
-            "The following similar performance mod(s) are enabled: {mods}.\n\nTo avoid overlapping patch conflicts, this mod has automatically yielded its overlapping optimization items. If you encounter any conflict or want to adjust them, open the Mods panel in the main menu, open \"{modName}\" settings, and toggle the 4 options under the \"Performance\" section.",
-            "Обнаружены включённые моды оптимизации со схожими функциями: {mods}.\n\nВо избежание конфликта дублирующих патчей этот мод автоматически уступил пересекающиеся пункты оптимизации. При возникновении конфликта или необходимости настройки откройте панель модов в главном меню, зайдите в настройки «{modName}» и в разделе «Производительность» включите или отключите нужные из 4 параметров.");
+                string body = Text.T("检测到以下同类性能优化 Mod 已启用：{mods}。\n\n为避免重复补丁冲突，本 Mod 已自动避让与其重叠的优化子项。如有冲突或需要单独调整，请前往主菜单 Mod 面板中“{modName}”设置的“性能优化”分组，逐项调整设置。",
+            "The following similar performance mod(s) are enabled: {mods}.\n\nTo avoid overlapping patch conflicts, this mod has automatically yielded its overlapping optimization items. If you encounter any conflict or want to adjust them, open the Mods panel in the main menu, open \"{modName}\" settings, and adjust the options under the \"Performance\" section.",
+            "Обнаружены включённые моды оптимизации со схожими функциями: {mods}.\n\nВо избежание конфликта дублирующих патчей этот мод автоматически уступил пересекающиеся пункты оптимизации. При возникновении конфликта или необходимости настройки откройте панель модов в главном меню, зайдите в настройки «{modName}» и в разделе «Производительность» настройте нужные параметры.");
                 b.AddLabel(body.Replace("{mods}", list).Replace("{modName}", Text.T("F5 存档",
             "F5 Quick Save",
             "F5 Quick Save")), "body");
@@ -157,8 +156,8 @@ namespace F5ForceSave
                 var storeUI = StoreUIManager.Instance;
                 if (storeUI == null) return false;
                 storeUI.Notify((Text.T("检测到同类优化 Mod（{mods}），已自动避让重叠项；可在主菜单 Mod 设置的“性能优化”分组单独开关。",
-            "Detected similar performance mod(s) ({mods}); overlapping items yielded automatically. Adjust the 4 toggles under Performance in mod settings.",
-            "Обнаружены похожие моды оптимизации ({mods}); пересекающиеся пункты уступили автоматически. Настройте 4 переключателя в разделе «Производительность».")).Replace("{mods}", list), "default");
+            "Detected similar performance mod(s) ({mods}); overlapping items yielded automatically. Adjust the options under Performance in mod settings.",
+            "Обнаружены похожие моды оптимизации ({mods}); пересекающиеся пункты уступили автоматически. Настройте параметры в разделе «Производительность».")).Replace("{mods}", list), "default");
             }
             return true;
         }

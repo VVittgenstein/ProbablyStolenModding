@@ -158,7 +158,7 @@ namespace F5ForceSave
     // NewGameData with a new one (NewGameData.HardReset). A Load button of the Load Game screen (LoadGameUI.LoadSlot)
     // then sets NewGameData.saveSlot and saveFile and starts the store scene InventoryScene, where EmporiumEntry.Start
     // loads that slot because saveSlot is not -1. The same steps are taken here in one go, without the main menu.
-    // saveFile stays empty, so SaveFiles.ResolveLoadFile takes the slot file, the newest save of the slot, F5 or the
+    // saveFile stays empty, so the game takes the slot file, the newest save of the slot, F5 or the
     // game's own. The game never changes Time.timeScale, so there is no pause to undo.
     //
     // 1.5.1: the steps run at the end of the frame. The key is read in the Update phase, and objects that update later
@@ -228,8 +228,12 @@ namespace F5ForceSave
         private static string TakeNote(EmporiumEntry entry, int slot, string file)
         {
             if (!crossing || ReferenceEquals(entry, origin)) return null;
-            string note = entry != null && slot == targetSlot &&
-                string.Equals(targetFile ?? "", file ?? "", StringComparison.OrdinalIgnoreCase) ? pendingNote : null;
+            string note = null;
+            if (entry != null && slot == targetSlot)
+            {
+                if (!string.IsNullOrEmpty(targetFile) && string.IsNullOrEmpty(file)) note = Text.MissingHistory();
+                else if (string.Equals(targetFile ?? "", file ?? "", StringComparison.OrdinalIgnoreCase)) note = pendingNote;
+            }
             Reset();
             return note;
         }
@@ -268,7 +272,7 @@ namespace F5ForceSave
 
         // The last save made with the save key: the slot file when that is the newest save of the slot, otherwise the history
         // file (LoadGameUI.LoadSlot takes the same file name for a row of the Load Game screen). A slot without a recorded F5
-        // save stays as it is. F5 saves made before 1.4.0 are not recorded and do not count.
+        // save stays as it is. Migration adds older saves to the same list.
         internal static void TryLoadLastF5(UnityEngine.MonoBehaviour host)
         {
             if (pending)
@@ -307,6 +311,11 @@ namespace F5ForceSave
                 NewGameData.Instance != null ? NewGameData.Instance.saveFile : null);
             if (note == null)
                 return;
+            if (Restore.AnythingPending)
+            {
+                Restore.PendingConflict = note;
+                return;
+            }
             try
             {
                 if (StoreUIManager.Instance != null)
@@ -315,7 +324,7 @@ namespace F5ForceSave
             }
             catch (Exception e)
             {
-                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "showing the key conflict after the load failed: " + e);
+                UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "showing the load notice failed: " + e);
             }
         }
 
