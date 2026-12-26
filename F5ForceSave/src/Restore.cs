@@ -12,6 +12,7 @@ namespace F5ForceSave
         // identifier). Its customers are created on the first shutter update when no snapshot is put back: there is none,
         // it could not be read, or its extra data could not be given back. Up to 0.7.1 they were created in OnGameLoaded.
         internal static List<CustomerQueue.Entry> PendingLegacyQueue;
+        internal static bool PendingBackup;
         internal static string PendingNotice;
         // 0.5.1: the key-conflict sentence of the load key (QuickLoad.OnGameLoaded) when this load also has a notice of
         // its own; the two are shown together, as Notice.Show does for the other messages of that key.
@@ -31,6 +32,7 @@ namespace F5ForceSave
             PendingSnapshot?.Stock?.Dispose();
             PendingSnapshot = null;
             PendingLegacyQueue = null;
+            PendingBackup = false;
             PendingNotice = null;
             PendingConflict = null;
         }
@@ -40,6 +42,7 @@ namespace F5ForceSave
         {
             internal bool Front;
             internal List<CustomerQueue.Entry> Queue;
+            internal bool Backup;
             internal Snapshot.Restored Exact;
             internal string Notice;
         }
@@ -61,6 +64,7 @@ namespace F5ForceSave
                 }
                 PendingFront = batch.Front;
                 PendingLegacyQueue = batch.Queue;
+                PendingBackup = batch.Backup;
                 PendingSnapshot = batch.Exact;
                 PendingNotice = batch.Notice;
                 PendingConflict = null;
@@ -92,7 +96,9 @@ namespace F5ForceSave
                 QuickHistory.RepairLoaded(store, station.dayCounter);
                 try
                 {
-                    if (!Snapshot.Present() || !SnapshotSupport.Available()) return;
+                    // A missing field table has its own notice. Still count any losses in the backup.
+                    batch.Backup = Snapshot.Present();
+                    if (!batch.Backup || !SnapshotSupport.Available()) return;
                     if (!Snapshot.BelongsToLoadedSave(store, station, out string reason))
                     {
                         batch.Notice = Text.FellBack();
@@ -205,6 +211,7 @@ namespace F5ForceSave
             Snapshot.Restored exact = Restore.PendingSnapshot;
             Restore.PendingSnapshot = null; // the local batch now owns the staged stock
             List<CustomerQueue.Entry> legacyQueue = Restore.PendingLegacyQueue;
+            bool backup = Restore.PendingBackup;
             string notice = Restore.PendingNotice;
             string conflict = Restore.PendingConflict;
             Restore.ResetPending();
@@ -267,6 +274,7 @@ namespace F5ForceSave
             {
                 int failed;
                 queue = CustomerQueue.CreateAll(legacyQueue, out failed);
+                if (backup && failed > 0) notice = Text.MissingCustomers(failed);
                 UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + "customers re-created by identifier: " + queue.Count + (failed > 0 ? ", " + failed + " could not be created" : ""));
             }
             try

@@ -120,9 +120,16 @@ namespace GunsmithExpansion
                     next.SetText(Lincoln.OnDutyName(), LincolnTexts.IntroCardOnCounter.Get()).SetEndAction(Leave);
                 else
                 {
-                    next.SetText(Lincoln.OnDutyName(), Label("Check the goods and free up space before trying again.",
-                        "Проверьте товар и освободите место.", "Vérifiez les articles et libérez de la place.",
-                        "Comprueba los artículos y deja espacio.", "品物と空き容量を確認してください。", "请核对交货要求并腾出空间后重试。"));
+                    string message = LincolnQuests.AwaitingHandover()
+                        ? Label("Place the required items on the counter and try again.",
+                            "Положите нужные товары на прилавок и повторите попытку.",
+                            "Posez les articles demandés sur le comptoir et réessayez.",
+                            "Coloca los artículos solicitados en el mostrador e inténtalo de nuevo.",
+                            "必要な品をカウンターに置いて、もう一度納品してください。", "请将符合要求的物品放在柜台上，再次交货。")
+                        : Label("Check the goods and free up space before trying again.",
+                            "Проверьте товар и освободите место.", "Vérifiez les articles et libérez de la place.",
+                            "Comprueba los artículos y deja espacio.", "品物と空き容量を確認してください。", "请核对交货要求并腾出空间后重试。");
+                    next.SetText(Lincoln.OnDutyName(), message);
                     Options(next);
                 }
             });

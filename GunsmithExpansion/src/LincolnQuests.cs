@@ -709,16 +709,25 @@ namespace GunsmithExpansion
 
         internal static CandidateScore BestCandidate(ScoreGroup group)
         {
+            var state = Read("Q16");
+            var stock = state.morning_pickup_due ? Goods(false, countersOnly: true) : Goods(true);
+            if (!state.armed && !state.morning_pickup_due) stock.AddRange(Goods(false));
+            return RankCandidates(group, stock, out _);
+        }
+
+        private static CandidateScore RankCandidates(ScoreGroup group, List<Parcel> stock, out Parcel chosen)
+        {
+            chosen = null;
             var best = default(CandidateScore);
-            var stock = Goods(true);
-            stock.AddRange(Goods(false));
             foreach (var parcel in stock)
             {
                 if (parcel.Item.parentInventory == null) continue;
                 var candidate = EvaluateCandidate(parcel.Item, group);
                 // Night shop merchandise is outside the player's delivery stock.
                 if (candidate.Blocker == ScoreBlocker.NotOwned && LincolnShop.Here()) continue;
-                if (candidate.PreferredTo(best)) best = candidate;
+                if (!candidate.PreferredTo(best)) continue;
+                best = candidate;
+                chosen = parcel;
             }
             return best;
         }
@@ -866,7 +875,7 @@ namespace GunsmithExpansion
         }
 
         private static void Collect(GameInventory inventory, GameItem box, bool warningOnly,
-            HashSet<GameItem> seen, List<Parcel> result, bool root = true)
+            HashSet<GameItem> seen, List<Parcel> result, bool root = true, bool counterRoot = false)
         {
             if (inventory == null) return;
             foreach (var item in inventory.childItems)
@@ -881,14 +890,14 @@ namespace GunsmithExpansion
                 // Goods selects the roots. Nested items qualify inside a delivery case or for warnings.
                 if (root || box != null || warningOnly)
                     result.Add(new Parcel { Item = item, Box = box, Count = 1 });
-                if (item.contentWindow == null || item.IsGameItemType("FIREARM")) continue;
+                if (counterRoot || item.contentWindow == null || item.IsGameItemType("FIREARM")) continue;
                 if (warningOnly || box != null || item.IsTag("CONTAINER_TAG"))
                     foreach (var sub in GraphUtils.FindChildrenType<GameInventory>(item))
                         Collect(sub, box, warningOnly, seen, result, false);
             }
         }
 
-        private static List<Parcel> Goods(bool trash, bool warningOnly = false)
+        private static List<Parcel> Goods(bool trash, bool warningOnly = false, bool countersOnly = false)
         {
             var result = new List<Parcel>();
             var e = EmporiumEntry.Instance;
@@ -897,8 +906,9 @@ namespace GunsmithExpansion
             if (trash) Collect(TrashInventory(e), null, warningOnly, seen, result);
             else
             {
-                Collect(e.backInvinvElement, null, false, seen, result);
-                Collect(e.frontInvinvElement, null, false, seen, result);
+                Collect(e.backInvinvElement, null, false, seen, result, counterRoot: countersOnly);
+                Collect(e.frontInvinvElement, null, false, seen, result, counterRoot: countersOnly);
+                if (countersOnly) return result;
                 Collect(e.invElement, null, false, seen, result);
                 Collect(e.showcaseElement, null, false, seen, result);
             }
@@ -919,6 +929,13 @@ namespace GunsmithExpansion
 
         private static List<Parcel> Select(State state, List<Parcel> candidates)
         {
+            if (state.id == "Q16")
+            {
+                foreach (var group in state.Rule.BestInClass)
+                    if (group.Caliber == state.group && RankCandidates(group, candidates, out var chosen).Eligible)
+                        return new List<Parcel> { chosen };
+                return null;
+            }
             var offer = state.Random ? GetOffer(state.id) : null;
             var eligible = candidates.FindAll(p => p.Item.parentInventory != null && Matches(state, p.Item, offer));
             if (state.id == "Q18")
@@ -1147,7 +1164,7 @@ namespace GunsmithExpansion
             return false;
         }
 
-        private static void ReturnItems()
+        private static void ReturnItems(List<GameItem> inPersonCases = null)
         {
             var entry = EmporiumEntry.Instance;
             if (entry == null || processing || LincolnShop.Here()) return;
@@ -1157,22 +1174,32 @@ namespace GunsmithExpansion
             var ordered = new List<GameItem>(pendingMorningItems);
             ordered.Sort((x, y) => LincolnItems.IsDeliveryCase(y).CompareTo(LincolnItems.IsDeliveryCase(x)));
             string elsewhere = null;
+            string inPersonPlace = null;
             bool returned = false;
             foreach (var item in ordered)
             {
+                string place = null;
                 // Keep the exact detached instance, including when a matching stack exists.
                 if (item.parentInventory == null && !PlaceIntact(item, entry.frontInvinvElement))
                 {
                     if (PlaceIntact(item, entry.backInvinvElement))
-                        elsewhere = Label("Counter", "Прилавок", "Comptoir", "Mostrador", "カウンター", "柜台台面");
+                        place = Label("Counter", "Прилавок", "Comptoir", "Mostrador", "カウンター", "柜台台面");
                     else if (PlaceIntact(item, entry.invElement))
-                        elsewhere = Label("Inventory", "Инвентарь", "Inventaire", "Inventario", "所持品", "物品栏");
+                        place = Label("Inventory", "Инвентарь", "Inventaire", "Inventario", "所持品", "物品栏");
                     else continue;
                 }
-                returned |= LincolnItems.IsDeliveryCase(item);
+                if (inPersonCases != null && inPersonCases.Contains(item))
+                    inPersonPlace = place ?? Label("Front counter", "Передний прилавок", "Comptoir avant",
+                        "Mostrador delantero", "フロントカウンター", "前柜台");
+                else
+                {
+                    elsewhere = place ?? elsewhere;
+                    returned |= LincolnItems.IsDeliveryCase(item);
+                }
                 pendingMorningItems.Remove(item);
             }
             SavePending();
+            if (inPersonPlace != null) Notify(LincolnGoods.DisplayName(LincolnItems.DeliveryCaseId) + " · " + inPersonPlace);
             if (returned) Notify(elsewhere == null ? G009Texts.Dialogue("trash_settled_notice") :
                 LincolnGoods.DisplayName(LincolnItems.DeliveryCaseId) + " · " + elsewhere);
         }
@@ -1430,7 +1457,8 @@ namespace GunsmithExpansion
                 {
                     done = IssueLoans();
                     foreach (var st in Tasks())
-                        if (st.morning_pickup_due && Due(st, Lincoln.Day()) && !Consume(st, Select(st, Goods(false)), boxes))
+                        if (st.morning_pickup_due && Due(st, Lincoln.Day()) &&
+                            !Consume(st, Select(st, Goods(false, countersOnly: true)), boxes))
                             done = false;
                 }
             }
@@ -1442,7 +1470,7 @@ namespace GunsmithExpansion
                     SavePending();
                 }
                 finally { processing = false; }
-                ReturnItems();
+                ReturnItems(boxes);
             }
             return done;
         }

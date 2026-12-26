@@ -5,8 +5,9 @@
 
 .DESCRIPTION
     Uses the C# compiler (csc.dll) of the newest .NET SDK found through `dotnet --list-sdks`, with the options of
-    GunsmithExpansion\build.ps1. guns.tsv and Textures\Items come from tools\build_addon.py; run it first when a picture or a
-    number changes. Close the game before installing over a copy the game has loaded.
+    GunsmithExpansion\build.ps1.
+    Textures\Items contains the approved artwork. Run tools\build_addon.py with the add-on and main mod
+    directories to update only guns.tsv after data changes. Close the game before installing over a loaded copy.
 
 .PARAMETER GameDir
     Game installation directory.

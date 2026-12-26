@@ -14,16 +14,18 @@ namespace Moneylending
 
         internal static StoreClient CreateBorrower()
         {
+            Request previous = Book.S.request;
             Request r = Lending.TodayRequest();
+            bool restored = ReferenceEquals(previous, r);
             Profile p = Profiles.Get(r.profile);
             StoreClient client = Clients.Create(Clients.Borrower, p, r.name, r.sprite);
-            client.OnArrival = () => client.mainDialogue = BorrowerDialogue(client, p, r);
+            client.OnArrival = () => client.mainDialogue = BorrowerDialogue(client, p, r, restored);
             client.mainDialogue.SetText(r.name, Text.F(p.Lines.Situation[r.variant]));
             client.CompleteClientCreation(false);
             return client;
         }
 
-        private static Dialogue BorrowerDialogue(StoreClient client, Profile p, Request r)
+        private static Dialogue BorrowerDialogue(StoreClient client, Profile p, Request r, bool restored)
         {
             var first = new Dialogue().SetText(r.name, Text.F(p.Lines.Situation[r.variant]));
             if (r.answered)
@@ -32,21 +34,7 @@ namespace Moneylending
                 return first;
             }
             Dialogue last = first.NextDialogue().SetText(r.name, AskLine(p, r));
-            // The pledges are put on the counter as the borrower arrives, like a seller's goods (not the player's
-            // yet; they go with the borrower if no loan is made). An item without room on the counter is left out.
-            var pledges = new List<GameItem>();
-            var names = new List<string>();
-            foreach (string id in Items.SplitIds(r.collateralId))
-            {
-                GameItem pledge = Items.Spawn(id);
-                if (pledge == null || !PlayerStore.Instance.TryAddDirectSellingItemToTable(pledge, false, false, true, 0))
-                    continue;
-                pledges.Add(pledge);
-                names.Add(pledge.name);
-            }
-            if (pledges.Count > 0)
-                last = last.NextDialogue().SetText(r.name, Text.PledgeOffer(Text.ItemList(names), pledges.Count));
-            AddRequestChoices(last, client, p, r, pledges, null);
+            AddRequestChoices(last, client, p, r, Pledges.PlaceMissing(r, restored: restored), null);
             return first;
         }
 
@@ -86,7 +74,7 @@ namespace Moneylending
                 answer.SetText(client.displayName, Text.AcceptOffer());
                 Dialogue situation = answer.NextDialogue().SetText(client.displayName, Text.F(p.Lines.Situation[r.variant]));
                 Dialogue ask = situation.NextDialogue().SetText(client.displayName, AskLine(p, r));
-                AddRequestChoices(ask, client, p, r, null, after);
+                AddRequestChoices(ask, client, p, r, Pledges.PlaceMissing(r), after);
             }
             dialog.StartDialogue(offer, true);
         }
@@ -103,13 +91,27 @@ namespace Moneylending
         private static void AddRequestChoices(Dialogue line, StoreClient client, Profile p, Request r, List<GameItem> pledges, Action counterEnd)
         {
             string name = r.name;
-            bool atCounter = counterEnd != null;
+            if (!RequirePledges(line, client, p, r, pledges, counterEnd))
+                return;
+            if (pledges != null && pledges.Count > 0)
+            {
+                var names = new List<string>();
+                foreach (GameItem pledge in pledges)
+                    names.Add(pledge.name);
+                Dialogue offer = new Dialogue().SetText(name, Text.PledgeOffer(Text.ItemList(names), pledges.Count));
+                line.SetNextDialogue(offer);
+                line = offer;
+            }
             Func<bool> canPay = () => Game.Cash >= r.amount;
 
             // Lend at the rate asked.
             Dialogue lend = new Dialogue().SetText("PLAYER", Text.ChoiceLend(r.amount));
             lend.SetNextDialogue(Reply(name, p.Lines.Thanks, counterEnd));
-            line.AddChoice(ChoiceItem(), "lend", "", lend, () => Lending.Make(client, p, r, r.rate, false, r.rate == 0, atCounter, pledges), canPay);
+            line.AddChoice(ChoiceItem(), "lend", "", lend, () =>
+            {
+                if (RequirePledges(lend, client, p, r, pledges, counterEnd))
+                    Lending.Make(client, p, r, r.rate, false, r.rate == 0, counterEnd != null, pledges);
+            }, canPay);
 
             if (p.Gentle && r.rate > 0)
             {
@@ -133,9 +135,32 @@ namespace Moneylending
                 AddRaiseChoice(line, client, p, r, pledges, counterEnd, canPay);
             }
 
-            // Refuse.
+            AddRefuseChoice(line, p, r, counterEnd);
+        }
+
+        // Recheck when a choice is taken, before any roll or payment. Until then the items leave with the borrower.
+        private static bool RequirePledges(Dialogue from, StoreClient client, Profile p, Request r, List<GameItem> pledges, Action counterEnd)
+        {
+            if (Pledges.Ready(r, pledges))
+                return true;
+            Dialogue wait = new Dialogue().SetText(r.name, Text.PledgeNeedsRoom());
+            from.SetNextDialogue(wait);
+            Dialogue retry = new Dialogue().SetText("PLAYER", Text.ChoiceRetryPledge());
+            retry.SetNextDialogue(wait);
+            wait.AddChoice(ChoiceItem(), "retry", "", retry, () =>
+            {
+                pledges = Pledges.PlaceMissing(r, pledges);
+                if (Pledges.Ready(r, pledges))
+                    AddRequestChoices(retry, client, p, r, pledges, counterEnd);
+            });
+            AddRefuseChoice(wait, p, r, counterEnd);
+            return false;
+        }
+
+        private static void AddRefuseChoice(Dialogue line, Profile p, Request r, Action counterEnd)
+        {
             Dialogue refuse = new Dialogue().SetText("PLAYER", Text.ChoiceRefuse());
-            refuse.SetNextDialogue(Reply(name, p.Lines.Refused, counterEnd));
+            refuse.SetNextDialogue(Reply(r.name, p.Lines.Refused, counterEnd));
             line.AddChoice(ChoiceItem(), "refuse", "", refuse, () =>
             {
                 r.answered = true;
@@ -146,16 +171,18 @@ namespace Moneylending
         // Lend without interest.
         private static void AddGentleChoice(Dialogue line, StoreClient client, Profile p, Request r, List<GameItem> pledges, Action counterEnd, Func<bool> canPay)
         {
-            bool atCounter = counterEnd != null;
             Dialogue gentle = new Dialogue().SetText("PLAYER", Text.ChoiceGentle());
             gentle.SetNextDialogue(Reply(r.name, p.Lines.Gentle, counterEnd));
-            line.AddChoice(ChoiceItem(), "gentle", "", gentle, () => Lending.Make(client, p, r, 0, false, true, atCounter, pledges), canPay);
+            line.AddChoice(ChoiceItem(), "gentle", "", gentle, () =>
+            {
+                if (RequirePledges(gentle, client, p, r, pledges, counterEnd))
+                    Lending.Make(client, p, r, 0, false, true, counterEnd != null, pledges);
+            }, canPay);
         }
 
         // Ask for more interest: the borrower accepts or walks away.
         private static void AddRaiseChoice(Dialogue line, StoreClient client, Profile p, Request r, List<GameItem> pledges, Action counterEnd, Func<bool> canPay)
         {
-            bool atCounter = counterEnd != null;
             int raised = r.rate + p.RaiseStep;
             Dialogue raise = new Dialogue().SetText("PLAYER", Text.ChoiceRaise(raised, Lending.Total(r.amount, raised)));
             Dialogue yes = Reply(r.name, p.Lines.RaiseYes, counterEnd);
@@ -163,7 +190,9 @@ namespace Moneylending
             raise.SetNextDialogue(no);
             line.AddChoice(ChoiceItem(), "raise", "", raise, () =>
             {
-                if (RNG.Roll(Lending.RaiseChance(p)) && Lending.Make(client, p, r, raised, true, false, atCounter, pledges) != null)
+                if (!RequirePledges(raise, client, p, r, pledges, counterEnd))
+                    return;
+                if (RNG.Roll(Lending.RaiseChance(p)) && Lending.Make(client, p, r, raised, true, false, counterEnd != null, pledges) != null)
                 {
                     raise.SetNextDialogue(yes);
                 }

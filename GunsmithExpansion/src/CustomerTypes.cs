@@ -25,6 +25,7 @@ namespace GunsmithExpansion
             internal string Kind;
             internal int Tier;
             internal string[] Classes;
+            internal string RequiredClass;
             internal string[] Stats;
             internal string Zh;
             internal string En;
@@ -33,10 +34,13 @@ namespace GunsmithExpansion
         internal static readonly CustomerType[] Types =
         {
             new CustomerType { Kind = "LL", Tier = 1, Classes = new[] { "手枪", "左轮（含左轮卡宾）" }, Stats = new[] { "GUN_CURRENT_RELIABILITY_TAG" },
+                RequiredClass = Requirements.Handguns,
                 Zh = "我住下层区，想要一把靠得住的手枪防身。关键时候别卡壳。", En = "I live down in the lower level. I need a pistol I can rely on, one that won't jam when it counts." },
             new CustomerType { Kind = "Merc", Tier = 2, Classes = new[] { "狩猎步枪", "杠杆步枪" }, Stats = new[] { "GUN_CURRENT_ACCURACY_TAG" },
+                RequiredClass = Requirements.Rifles,
                 Zh = "我在外环打猎，要一把打得准的步枪。", En = "I hunt out on the outer ring. I need a rifle that shoots straight." },
             new CustomerType { Kind = "Merc", Tier = 2, Classes = new[] { "霰弹枪" }, Stats = new[] { "GUN_CURRENT_FIREPOWER_TAG", "GUN_CURRENT_RELIABILITY_TAG" },
+                RequiredClass = "霰弹枪",
                 Zh = "我给人看仓库，要一把霰弹枪。威力要大，还不能出毛病。", En = "I guard a warehouse. I need a shotgun that hits hard and never fails." },
             new CustomerType { Kind = "UL", Tier = 1, Classes = new[] { "手枪", "小口径步枪" }, Stats = new[] { "GUN_CURRENT_ACCURACY_TAG", "GUN_CURRENT_ERGONOMICS_TAG" },
                 Zh = "我练比赛射击，要一把打得准、握着舒服的枪。", En = "I shoot in competitions. I need a gun that's accurate and comfortable to hold." },
@@ -119,6 +123,9 @@ namespace GunsmithExpansion
         {
             int rawBase = Math.Max(0, order.baseReward);
             order.mandatoryRequirements.Clear();
+            // The requested class can be broader than the reference classes used for the stat thresholds.
+            if (type.RequiredClass != null)
+                order.mandatoryRequirements.Add(Requirements.Class("", new[] { type.RequiredClass }));
             foreach (string stat in type.Stats)
                 order.mandatoryRequirements.Add(new GunOrderRequirement { id = stat, value = Threshold(type.Classes, stat) - 1, isMustBeLargerThan = true });
             order.bonusRequirements.Clear();

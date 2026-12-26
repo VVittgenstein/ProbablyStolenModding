@@ -15,6 +15,8 @@ namespace GunsmithExpansion
         private const string ModelPrefix = "GSE_MODEL_";
         private const string AnyOfPrefix = "GSE_ANYOF_";
         private const string ClassPrefix = "GSE_CLASS_";
+        internal const string Handguns = "手枪或左轮";
+        internal const string Rifles = "步枪";
         private const string LegalId = "GSE_LEGAL";
         private const string ConditionPrefix = "GSE_CONDITION_";
         // a reserved gun (item 19): no fault left, hidden ones included, none repaired only in an emergency way
@@ -168,12 +170,20 @@ namespace GunsmithExpansion
         }
 
         // The class and tier of this mod's guns and of the game's own at this mod's levels (GameGunLevels).
-        private static bool ClassOf(GameItem gun, out string className, out string tier)
+        private static bool ClassOf(GunOrderRequirement r, GameItem gun, out string className, out string tier)
         {
             GunDef d = RepairOrders.Find(gun.identifier);
             GameGunLevels.GameGun g = d == null ? GameGunLevels.Find(gun.identifier) : null;
             className = d != null ? d.ClassName : g != null ? g.ClassName : null;
             tier = d != null ? d.Tier : g != null ? RepairOrders.TierName(g.Level) : null;
+            // Only the three untiered custom requests include the independent vanilla guns.
+            if (className == null && gun.identifier != null &&
+                (r.id == ClassPrefix + ":" + Handguns || r.id == ClassPrefix + ":" + Rifles || r.id == ClassPrefix + ":霰弹枪") &&
+                G009Data.Vanilla1015IndependentHostsByItemId.TryGetValue(gun.identifier, out var host))
+            {
+                className = host.WeaponClass;
+                tier = host.TierLabel;
+            }
             return className != null;
         }
 
@@ -225,7 +235,11 @@ namespace GunsmithExpansion
                 string[] classes;
                 ParseClass(r.id, out tier, out classes);
                 string gunClass, gunTier;
-                return ClassOf(item, out gunClass, out gunTier) && Array.IndexOf(classes, gunClass) >= 0 && (tier.Length == 0 || gunTier == tier);
+                if (!ClassOf(r, item, out gunClass, out gunTier) || tier.Length > 0 && gunTier != tier) return false;
+                if (classes.Length == 1 && classes[0] == Handguns) return gunClass == "手枪" || gunClass == "左轮（含左轮卡宾）";
+                // Every gun in the old and antique class is a rifle.
+                if (classes.Length == 1 && classes[0] == Rifles) return gunClass.EndsWith(Rifles, StringComparison.Ordinal) || gunClass == "老式与古董";
+                return Array.IndexOf(classes, gunClass) >= 0;
             }
             if (r.id == LegalId)
                 return IsLegal(item);
@@ -283,7 +297,11 @@ namespace GunsmithExpansion
                 string tier;
                 string[] classes;
                 ParseClass(r.id, out tier, out classes);
-                string[] names = Array.ConvertAll(classes, Text.ClassName);
+                string[] names = Array.ConvertAll(classes, name =>
+                    name == Handguns ? G009UISystems.Label("Pistols or revolvers", "Пистолеты или револьверы",
+                        "Pistolets ou revolvers", "Pistolas o revólveres", "ピストルまたはリボルバー", Handguns) :
+                    name == Rifles ? G009UISystems.Label("Rifles", "Винтовки", "Fusils", "Fusiles", "ライフル", Rifles) :
+                    Text.ClassName(name));
                 string list = string.Join(Text.Pick("或", " or "), names);
                 return Text.Pick("类别：", "Class: ") + list + (tier.Length > 0 ? Text.Pick("（" + Text.TierName(tier) + "）", " (" + Text.TierName(tier) + ")") : "");
             }
@@ -318,7 +336,7 @@ namespace GunsmithExpansion
             if (r.id.StartsWith(ClassPrefix, StringComparison.Ordinal))
             {
                 string gunClass, gunTier;
-                return ClassOf(gun, out gunClass, out gunTier) ? Text.ClassName(gunClass) + Text.Pick("，", ", ") + Text.TierName(gunTier) : Text.Pick("其他枪", "another gun");
+                return ClassOf(r, gun, out gunClass, out gunTier) ? Text.ClassName(gunClass) + Text.Pick("，", ", ") + Text.TierName(gunTier) : Text.Pick("其他枪", "another gun");
             }
             if (r.id.StartsWith(BestTotalPrefix, StringComparison.Ordinal))
                 return BestOrders.Total(gun).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -366,6 +384,21 @@ namespace GunsmithExpansion
         private static string ColoredSuffix(string value, UnityEngine.Color color)
         {
             return " <color=#" + ColorUtility.ToHtmlStringRGB(color) + ">(" + value + ")</color>";
+        }
+    }
+
+    // The tablet and the acceptance check both resolve the offered gun, including on restored orders.
+    [HarmonyPatch(typeof(GunOrderData), nameof(GunOrderData.ResolveOrderGun))]
+    internal static class AddOnOrderGunPatch
+    {
+        private static void Postfix(ref GameItem __result)
+        {
+            if (GunsmithMod.VanillaReplaceOnlyMode || __result?.identifier == null ||
+                !G009Data.HostsByItemId.TryGetValue(__result.identifier, out var host) || !host.IsAddOn2077) return;
+            var order = PlayerStore.Instance.currentClientInstance?.GetClientBlueprint()?.gunOrderData;
+            if (order != null && (order.isServiceOrder || Reservations.PickupOf(order) != null ||
+                Contracts.IsCourierOrder(order) || Collection.IsCollectionOrder(order)))
+                __result = null;
         }
     }
 

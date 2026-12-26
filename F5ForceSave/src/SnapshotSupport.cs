@@ -7,6 +7,7 @@ namespace F5ForceSave
     {
         private static bool? usable;
         private static bool pending, checkedPlus;
+        internal static string Error { get; private set; }
 
         internal static bool Available()
         {
@@ -17,6 +18,7 @@ namespace F5ForceSave
                 {
                     usable = false;
                     pending = true;
+                    Error = e.Message;
                     Debug.LogWarning(F5ForceSaveMod.LogPrefix + "customer snapshots disabled: " + e.Message);
                 }
             }

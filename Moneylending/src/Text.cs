@@ -291,6 +291,7 @@ namespace Moneylending
         internal static string DeclineCash() { return T("你自己的钱都不够借吧。", "You don't have that kind of money to lend.", "У вас самих не хватит денег, чтобы давать в долг."); }
 
         internal static string AcceptOffer() { return T("其实……确实需要。", "Actually... I do.", "Вообще-то... да, нужен."); }
+        internal static string PledgeNeedsRoom() { return T("前柜台放不下全部抵押物。请腾出一些空间。", "Please make room on the front counter for all the pledged items.", "На переднем прилавке не хватает места для всего залога. Освободите немного места."); }
         internal static string PledgeOffer(string items, int count)
         {
             return string.Format(CultureInfo.InvariantCulture, count > 1
@@ -326,6 +327,7 @@ namespace Moneylending
         // ---- Request choices and the player's lines -------------------------------------------------------
 
         internal static string ChoiceLend(int amount) { return string.Format(CultureInfo.InvariantCulture, T("借给你{0}信用点。", "Here are {0} Credits.", "Вот {0} Кр."), amount); }
+        internal static string ChoiceRetryPledge() { return T("请再试一次。", "Please try again.", "Попробуйте ещё раз."); }
         internal static string ChoiceRaise(int rate, int total) { return string.Format(CultureInfo.InvariantCulture, T("利息要{0}%，你得还{1}。", "Only at {0}%: you pay back {1}.", "Только под {0}%: вернуть нужно будет {1} Кр."), rate, total); }
         internal static string ChoiceGentle() { return T("拿去吧，不要利息。", "Take it. No interest.", "Берите, без процентов."); }
         internal static string ChoiceTalkInterest() { return T("利息再谈谈。", "Let's talk about the interest.", "Давайте обсудим проценты."); }
@@ -413,8 +415,7 @@ namespace Moneylending
         internal static string SawyerWordSpread() { return T("伙计们上门讨债的事在下层区传开了。", "Word of the Crew's visit spread through the Lower Levels.", "Слух о визите Команды Сойера разошёлся по Нижним уровням."); }
 
         // ---- Mr. Leung, after Sawyer's death ------------------------------------------------------------------------
-        // The Chinese is the text VVittgenstein adopted on 2026-11-09 ("采用修正后的整套中文稿", current/archive/T-012); the
-        // English and the Russian are translations of it. The player's two choices say what they say to Sawyer.
+        // The English and Russian lines follow the Chinese dialogue. Both collectors use the same two player choices.
 
         internal static string LeungName() { return T("梁先生", "Mr. Leung", "Господин Люн"); }
 

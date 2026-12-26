@@ -4,16 +4,20 @@ This spec covers the built-in mod system of Probably Stolen. Both senders use th
 
 | Sender | Versions | Full channel |
 |---|---|---|
-| [F5 Quick Save](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | 2.0.0 and later, customer snapshots off by default | `F5ForceSave:snapshot.v1.adapters` |
+| [F5 Quick Save](https://steamcommunity.com/sharedfiles/filedetails/?id=3828962908) | Customer snapshots are off by default in 2.0.0 and later. From 2.0.1, regular saves may request adapters while the setting is off. | `F5ForceSave:snapshot.v1.adapters` |
 | [F5 Quick Save Plus](https://steamcommunity.com/sharedfiles/filedetails/?id=3831061477) | 0.8.0 up to but excluding 1.0.0 | `F5SnapshotSave:snapshot.v1.adapters` |
 
-`F5SnapshotSave` 1.0.0 only displays the merger notice and sends no snapshot messages. Listen on both channels. Mods that only listen on the old channel will miss registration requests from F5 Quick Save. F5 Quick Save collects adapters for new snapshots when the player enables customer snapshots. Reading an existing snapshot can also trigger a request, even with the setting off.
+`F5SnapshotSave` 1.0.0 only displays the merger notice and sends no snapshot messages. Listen on both channels. Mods that only listen on the old channel will miss registration requests from F5 Quick Save.
+
+With customer snapshots enabled, F5 Quick Save collects adapters before writing a full snapshot. From 2.0.1, even with the setting off, a regular save requests adapters when it needs to preserve customers in full. This applies to waiting customers the game cannot recreate by type and to anyone still on the chemical feedback list. A regular save with neither group skips the request. Reading an existing snapshot can trigger a request regardless of the setting.
 
 Below, “Plus” refers to the customer snapshot feature shared by both senders. Historical notes refer to the versions indicated. The original API notes cover game version 0.46D (Steam build 26525552). Message dispatch and assembly ownership were checked again on 1.0.2.2 (build 27617545).
 
 ## 1. Overview
 
-When writing a snapshot, Plus records the customer at the counter, the waiting customers, the current conversation, the haggling state and data added by other mods, object by object and field by field. On load it rebuilds these objects and restores the customers to their positions. This includes the chemical feedback list (`StoreClientManager.chemicalFeedbackStack`) of customers returning after a chemical sale to complain or buy again. When the shop opens (`PlayerStore.OnShutterOpened`), the game moves these customers to the queue and clears the list. Other mods may also add customers to this list.
+A full snapshot records the customer at the counter, the waiting customers, the current conversation, the haggling state and data added by other mods, object by object and field by field. In a regular save, F5 Quick Save 2.0.1 uses this encoding only for the two groups described above and their associated data. The remaining waiting customers are recorded by type. On load, F5 Quick Save restores the customers saved in full, recreates the others by type and puts everyone back in their original positions.
+
+Customers on the chemical feedback list (`StoreClientManager.chemicalFeedbackStack`) return after a chemical sale to complain or buy again. When the shop opens (`PlayerStore.OnShutterOpened`), the game moves these customers to the queue and clears the list. Other mods may also add customers to this list. Anyone still on the list at save time goes back on that list when the save is loaded.
 
 Of the types of other mods, Plus itself can read and write only those of the mods in its prerequisite list: the game's `ModReflect` lets a mod reach only the types of the game, of itself, of the running mods in its prerequisite list and of the UI namespaces (`ModReflect.InScope`). The game's mod scanner counts "listing the fields of a type obtained at run time" as the `reflection-external` capability, so the field list of a mod has to be made from its DLL at build time.
 
@@ -37,33 +41,43 @@ A mod that adds none of its own objects or code to customers, the conversation o
 | Key | A text an adapter gives for an object. Plus records only the type and this text and finds the original object again with it on load (section 8). |
 | Extra data | Data that a mod following the spec keeps outside the customer objects, keyed by game objects. Plus writes it with the save and gives it back to that mod after loading (section 9). |
 | Snapshot | The record of these objects that Plus writes into the save. |
-| Legacy data | The data in the format of F5 Quick Save (the regular version) that Plus writes with every save: the day, the counter items and the line of customers by customer type (ID), the customer at the counter first. |
+| Legacy data | Regular save data written alongside the snapshot, including the day and a backup queue recorded by customer type (ID). If a customer is at the counter, they come first in the backup queue. Older versions also recorded counter items here. |
 | Created anew | On load, a customer is made new from their customer type (ID): the conversation starts over, budget and goods are rolled again. The types that can be created are those in the game's customer registry (including types that mods register) and a few that Plus handles itself. |
 
 ## 3. Mods that do not follow the spec
 
-The table below describes how legacy Plus handles snapshot failures. If a snapshot is unavailable, F5 Quick Save 2.0.0 still checks whether it can make an ordinary F5 save. See section 10 to check whether the sender accepted your adapter.
+From 2.0.1, F5 Quick Save uses the regular save rules for waiting customers when customer snapshots are off. If the setting is on and the full snapshot fails while the counter is empty, F5 Quick Save checks whether a regular save is possible. A regular save must write and verify the data for every customer who needs to be preserved in full. A failure for any one of them cancels the save. The notice lists each affected waiting customer’s position and, if available, their name. Once a customer returning after a chemical sale joins the queue, the waiting customer rules apply. See section 10 to check whether the sender accepted your adapter.
 
-While the snapshot is written, some objects may not be storable, for example: a type without a field table; a type whose field table does not match the loaded DLL; a type or method that would not be found on load (for example a delegate to a method of a mod, an enum value or a `Type` value of it); a scene object. Plus handles such an object by the place where it was first reached:
+Full snapshots retain the exclusion rules of legacy Plus. Common causes of failure include a missing field table, a table that does not match the loaded DLL, a type or method that cannot be resolved on load, or an object that belongs to the game scene. The outcome depends on where the writer first encounters the object.
 
 | Place | Handling |
 |---|---|
-| Waiting customer | This customer is left out of the snapshot and the save goes on. On load the customer is created anew from their customer type and put back in the same place in line; a customer whose type cannot be created anew (section 2) does not come back. The save notice adds "<n> waiting customer(s) carry things an F5 save can't store and will be created anew after loading (those that can't be created won't come back)". |
-| Customer at the counter, current conversation, haggling state, features of the counter items | This save is refused; the notice says to press the save key after the customer at the counter has left. |
-| Chemical feedback customer | This save is refused; the notice says to press the save key after the shop opens tomorrow. These customers are not in the line of the legacy data and cannot be created anew. |
+| Waiting customer | Plus excludes this customer from the full snapshot and continues saving. On load, it recreates the customer by type and puts them back in their original position. Customers who cannot be recreated do not return. |
+| Customer at the counter, current conversation, haggling state or features of counter items | The save is refused. The notice asks the player to save again after the customer at the counter leaves. |
+| Customer still on the chemical feedback list | The full snapshot fails. If the counter is empty, F5 Quick Save 2.0.1 checks whether a regular save is possible. If the save is refused, the notice asks the player to try again after the shop opens the next day. Customers on the feedback list have no entry in the backup queue. |
 
-- An object shared by several customers belongs to the first customer that reached it; after leaving that customer out, Plus writes again until nothing fails.
-- After writing, Plus reads the snapshot back once as before; if that fails, it checks the customers one by one and leaves out a waiting customer that cannot be read back too.
-- The first time after each game start that a mod causes a customer to be left out or a save to be refused, Plus opens a window after the save notice that names the mod (the `Name` in its manifest) and shows the sender's Workshop URL. The mod named is `ModLoader.ModIdOfAssembly` of the assembly of the type that made the object not storable: the object's own type, or for example a base type without a field table, the type that declares a delegate's method, the enum type of an enum value, the type that a `Type` value names, or the type of a collection's comparer; when `saveExtra` throws, the mod of that adapter; when the read-back check fails, the mods of the types that could not be read back.
-- `Player.log` has a line for every customer left out (starting with `[F5ForceSave]` or `[F5SnapshotSave]` and containing `left out of the snapshot`) with the place in line, the customer type (ID) and the reason. For a customer left out while the snapshot was written, the reason gives the path and, where known, the type, its assembly and its mod; for a customer left out by the read-back check, the reason gives the errors of reading it back. The mods involved in the save are named in a line containing `could not be stored`.
+- In a full snapshot, Plus attributes an error on a shared object to the first customer through whom it reached that object. It retries after excluding the affected waiting customer. For a regular save, F5 Quick Save checks each of the other customers who need to be stored in full to identify everyone affected by the same failure.
+- After writing a snapshot, Plus reads it back to check it. A full snapshot can exclude a waiting customer who fails the individual check. In a regular save, every customer stored in full must pass the check for the save to proceed.
+- When a mod causes an exclusion or a refusal, the compatibility window lists the mod’s name (`Name` in its manifest) and the sender’s Workshop URL. Each mod is listed only once per game session. The window appears after the manual save notice or the next morning for a save before sleep. Saves on exit only log the result. Plus calls `ModLoader.ModIdOfAssembly` to identify the mod that owns the assembly of the affected type. This may be the object's own type, a base type without a field table, the declaring type of a delegate's method, an enum type, the type represented by a `Type` value or the type of a collection's comparer. If `saveExtra` throws, the window names the adapter provider. If the read-back check fails, it names the mods that own the types that could not be restored.
 
-Up to Plus 0.7.1, each of these cases made the whole save fail.
+**F5 Quick Save 2.0.1 notices**
 
-Also:
+- When a full snapshot excludes waiting customers and the save succeeds, the save notice adds “Incomplete snapshots for N waiting customer(s). They are recreated on load. Any that can't be recreated won't come back”. N is the number of exclusions. Regular saves do not count customers recorded by type as exclusions.
+- After a successful save, the compatibility window says “Affected waiting customers are recreated on load, and any that can't be recreated won't come back. You cannot save while one is at the counter.” If the save is refused, the window states that no save was made. It tells the player “Save again after the affected customers have left.”
+- Waiting customers' names come from `displayName`. The notice and log strip rich text tags, use the first variant in gender markers and shorten long names. If a name is missing, the notice lists only the position.
+
+**Log entries**
+
+- In `Player.log`, each excluded customer has an entry starting with `[F5ForceSave]` or `[F5SnapshotSave]` and containing `left out of the snapshot`, the position in line, the customer type (ID) and the reason. Write errors include the path and, where known, the type, assembly and mod. Read-back errors include the reason the check failed.
+- From 2.0.1, a regular save logs `saved in full` for each customer preserved in full, along with their position, the size of the relevant list, identifier, name and source mod. A `refused` warning also includes the day, factory lookup key, snapshot setting and specific reason. A line containing `could not be stored` names any incompatible mods identified.
+
+**Versions and adapter requirements**
+
+- In Plus 0.7.1 and earlier, any of the object storage failures above caused the entire save to fail.
 
 - Listing a prerequisite and providing a snapshot adapter are separate steps. Supply a field table and adapter for your own assembly.
 - A mod that hands over an adapter that is not accepted (section 10) is handled like a mod that does not follow the spec.
-- With older versions of Plus, a mismatch between the game and its field table causes the save to fail. F5 Quick Save 2.0.0 disables snapshots in this case. Ordinary saves remain available under their usual conditions.
+- Legacy Plus refuses to save if the bundled field table does not match the game. F5 Quick Save 2.0.0 and later disable snapshots for the session in this case. From 2.0.1, a missing or mismatched field table also prevents regular saves that need to preserve customers in full.
 
 ## 4. Channel and message
 
@@ -80,7 +94,7 @@ The sender calls `ModHelper.SendMessage(sender, "snapshot.v1.adapters", register
 
 The sender collects adapters at the following points.
 
-1. Before writing a new snapshot. The write and its read-back check share the same collection.
+1. Before each attempt to write a snapshot. From 2.0.1, this includes regular saves that need to preserve customers in full. Writing and checking the snapshot share the same collection. If the full snapshot fails, F5 Quick Save may request adapters again for the regular save.
 2. On load, before the snapshot is read. The snapshot is read in `ModHook.OnGameLoadedLate`.
 3. When the snapshot has extra data: at the first shutter update after loading, before the extra data is given back.
 
@@ -176,8 +190,8 @@ Extra data is for data your mod keeps outside the customer objects, keyed by gam
 - Scope: Plus calls `saveExtra` only for game objects (types of the game assembly `Assembly-CSharp`) that the snapshot creates anew on load: objects copied field by field (for example `GunOrderData`), `StoreClientInstance`, and items written with the game's item encoding. Existing objects found by path, items found by unique ID, assets and similar objects are not included.
 - Writing: the value returned by `saveExtra(owner)` is written by the rules of the snapshot and can contain your objects, game objects and keys; shared references and cycles are kept. Plus records the assembly that provides it (with its MVID, as an assembly the snapshot depends on) and the spec version 1. If `saveExtra` throws, the customer that `owner` belongs to is handled as not storable.
 - Reading: if the provider is not loaded, its MVID differs from the one at save time, it has no accepted adapter with `loadExtra`, or the spec version is not 1, the whole snapshot falls back to the legacy data.
-- Giving back: at the first shutter update after loading, Plus collects the adapters again and first calls `loadExtra(owner, value)` for every record; only then does it put back the customers of the snapshot, restore the counter view and create the customers that were left out. The read-back check of a save never calls `loadExtra`.
-- The `loadExtra` contract: put `value` only into a table keyed by `owner` that holds its keys weakly (for example `System.Runtime.CompilerServices.ConditionalWeakTable`); do not keep a strong reference to `owner` or to anything reachable from it; do not enumerate such tables to find objects to use; change nothing else. Reason: when one `loadExtra` throws, or the provider's adapter is missing, Plus gives up the snapshot, creates the customers once from the legacy data and shows the notice "The customers in this save can't be restored as they were". Extra data given back before that stays only in weak-keyed tables under the dropped objects; the game no longer references those objects, and by the contract no code finds them.
+- At the first shutter update after loading, if the snapshot contains extra data, Plus collects adapters again and calls `loadExtra(owner, value)` for each record. It then puts the customers from the snapshot back in place and restores the counter view. Finally it recreates the remaining waiting customers by type in their original positions. The read-back check during a save never calls `loadExtra`.
+- `loadExtra` may only put `value` into a table that holds weak references to its keys, such as `System.Runtime.CompilerServices.ConditionalWeakTable`, using `owner` as the key. Do not keep strong references to `owner` or anything reachable from it, enumerate these tables to find objects, or change any other state. If a call to `loadExtra` throws or the provider's adapter is missing, Plus discards the snapshot and tries to recreate each customer once from the backup queue. From 2.0.1, if any customers cannot be restored, F5 Quick Save reports how many are missing. Extra data already returned stays only in the weak-keyed tables. The game no longer references the discarded objects, and code following this contract can no longer access them.
 - We recommend checking every entry of `value` first and changing the tables only when all of them can be taken; then a value that cannot be taken changes nothing.
 
 ## 10. Checks and log lines of Plus
@@ -202,7 +216,7 @@ At the first collection after launch, each adapter gets a line in `Player.log`. 
   - Every other readonly field must hold exactly the saved value after the constructor: an object found by key or by path, an item found by its unique ID or an asset must be the same object; a struct value found by key must have the same type and agree in every field; a copied struct value must have the same type and agree in every stored field; scalars (`bool`, `char`, numbers, pointers, `decimal`, `string`, enum values) must have exactly the same type and an equal value; a `Type` value must be the same runtime type object; null must be null. References agree only by identity; this comparison never calls an `Equals` that your types define.
   - Reading always makes delegates, objects copied field by field, `StringBuilder` objects, `new object()` objects, `StoreClientInstance` objects and items written with the game's item encoding anew. They are never the constructor's object, so a readonly field holding one of them cannot be read back; the same holds for an array or collection that is not null inside a copied struct value.
   - A struct that itself declares a readonly instance field cannot be copied at all: Plus would create it with a constructor without parameters, which structs do not have. Such a struct can be stored only through a key (section 8).
-  - When a readonly field does not hold the saved value, the object cannot be read back: on load the whole snapshot falls back to the legacy data; at save time the read-back check finds this and the customer is handled as not storable (a waiting customer is left out of the snapshot; with the customer at the counter or a chemical feedback customer, the save is refused). Such objects can use a key instead (section 8).
+  - A readonly field that differs from its saved value prevents the object from being restored. On load, the whole snapshot falls back to the legacy data. The read-back check catches this problem when saving. A full snapshot can exclude an affected waiting customer. A failure at the counter or on the chemical feedback list prevents a full snapshot. In a regular save from 2.0.1, all customers that require their original data must pass the check. You can use a key for such objects (section 8).
 - Values that can be stored: null; `bool`, `char`, the integer and floating point types, `decimal`, `string`; enum values; `Type` values; structs with a field table (a struct that itself declares a readonly instance field only through a key that the adapter of its own mod gives) and `ValueTuple`; one-dimensional arrays; `List<T>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `Dictionary<TKey, TValue>` (`HashSet` and `Dictionary` only with the default comparer or `StringComparer.Ordinal`, `OrdinalIgnoreCase`, `InvariantCulture` or `InvariantCultureIgnoreCase`); `StringBuilder`; `new object()`; delegates (every method of the invocation list must be found on load: methods of the game, of Plus's prerequisites, or methods a mod following the spec gives through `method`); game items; `StoreClientInstance`; Unity assets (found again by name); objects of classes with a field table (copied field by field).
 - Values that cannot be stored: other framework types (for example `WeakReference<T>`, `ConditionalWeakTable`, and structs without a field table such as `DateTime`); scene objects; arrays of more than one dimension; native pointers other than zero; collections with other comparers; delegates to dynamic methods.
 - While writing the snapshot, Plus runs for every type and method the same lookup it will run on load, and records anything not found as not storable right away.
@@ -231,7 +245,7 @@ The field table is made from the built DLL with the tool we provide. The tool is
 - This is spec v1: `spec` is 1 and the channel is `snapshot.v1.adapters`. An incompatible change will use a new channel (`snapshot.v2.adapters`); v1 stays.
 - Extra data records carry the spec version 1.
 - Plus first sent v1 messages in 0.8.0. Version 1.0.0 only shows the merger notice. F5 Quick Save sends v1 messages under `F5ForceSave` starting with 2.0.0. The `spec` value remains 1.
-- A snapshot records the MVID of every non-framework assembly it uses (including providers of extra data). When your DLL changes between saving and loading (for example after an update of your mod), the whole snapshot falls back to the legacy data on load: the customer at the counter waits first in line and starts over, and the waiting customers are created anew; a customer whose type cannot be created anew (section 2) does not come back.
+- A snapshot records the MVID of every non-framework assembly it uses, including providers of extra data. If your DLL changes after saving and its MVID no longer matches on load, the whole snapshot falls back to the legacy data. The customer at the counter returns to the front of the queue and starts the conversation over. Waiting customers are recreated by type. Customers who cannot be recreated (section 2) do not return. From 2.0.1, F5 Quick Save reports the number of missing customers if the backup queue cannot restore everyone.
 
 ## 14. Security scope
 
@@ -515,4 +529,4 @@ try {
 5. After building, run `generate_spec_fields.ps1` on the DLL you ship and ship the table with it; read the table's text when the message arrives.
 6. For objects with keys: `find` returns the same object (for a struct, a value of exactly that type) when Plus reads the snapshot.
 7. With extra data: `loadExtra` writes only to weak-keyed tables keyed by `owner`.
-8. Test separately with customer snapshots enabled in F5 Quick Save and with a v1 version of Plus. After the first collection, look for `spec adapter accepted: mod '<your mod ID>'` under the corresponding log prefix. When customers carry your data, check that no `could not be stored` entry names your mod.
+8. Test separately with customer snapshots enabled in F5 Quick Save and with a v1 version of Plus. Also test F5 Quick Save 2.0.1 or later with customer snapshots off. Check adapter requests and the restored order in two cases, one where everyone can be recreated by type and one where a customer must be saved in full. After the first collection, look for `spec adapter accepted: mod '<your mod ID>'` under the corresponding log prefix. When customers carry your data, check that no `could not be stored` entry names your mod.

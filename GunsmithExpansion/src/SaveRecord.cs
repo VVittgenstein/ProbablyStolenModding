@@ -55,7 +55,23 @@ namespace GunsmithExpansion
             new Step("t013-removed-guns", true, RemoveTakenOut),
             new Step(PhaseOne, true, () => MigrateTo089(null)),
             new Step("0.8.9-parked-retired", true, RecoverParked),
+            new Step("0.8.13-frame-values", true, UpdateFrameValues),
         };
+
+        // Decode restores the saved unit value even when the frame factory has a new price.
+        private static string UpdateFrameValues()
+        {
+            var entry = EmporiumEntry.Instance;
+            if (entry == null) throw new InvalidOperationException("Store unavailable");
+            foreach (var item in ItemShapes.CollectAllStoreItems(entry))
+            {
+                if (Removed(item) || !item.IsTag("GUN_FRAME_TAG") || ExternalDefinition(item) || !PlayerItem(item)) continue;
+                if (G009Data.TryGetHost(item.GetTagReadonly("GUN_FRAME_GUN_ID_STRING").GetString(), out var host) &&
+                    !host.IsVanillaHost && host.FrameItemId != null && host.FrameItemId == item.identifier)
+                    item.unitValue = host.FrameValue;
+            }
+            return null;
+        }
 
         // The guns W045, W122, W132 and the gun mod A041, taken out of the mod in T-013 (final-strategy 341 ③; data/removed.tsv): what of them is
         // in the store, in a container or mounted on a gun, with their frames and printer chips, goes, for what was paid for it or, never

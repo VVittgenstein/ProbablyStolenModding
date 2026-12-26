@@ -4,7 +4,7 @@ using System.Globalization;
 using HarmonyLib;
 
 [assembly: System.Reflection.AssemblyTitle("F5ForceSave")]
-[assembly: System.Reflection.AssemblyVersion("2.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.0.1.0")]
 
 namespace F5ForceSave
 {
@@ -417,7 +417,7 @@ namespace F5ForceSave
                 message += "\n" + Text.CountNotice();
             Report(ui, message, saved);
             if (mods != null)
-                IncompatibleNotice.After(mods);
+                IncompatibleNotice.After(mods, saved);
         }
 
         // T-031: the save before sleeping (SleepSave), with the same checks and the same save as the key. The message and
@@ -491,6 +491,7 @@ namespace F5ForceSave
             previous.Capture(Snapshot.ModId, Snapshot.Keys);
             bool accepted = false;
             int waiting = CustomerQueue.Count(store.storeClientManager);
+            List<CustomerQueue.Required> required = null;
             try
             {
                 previous.Clear();
@@ -505,7 +506,18 @@ namespace F5ForceSave
                         fallback = true;
                     }
                 }
-                if (cap == null && refusal == null) refusal = Refusal(store, entry, !beforeSleep && !onExit);
+                if (cap == null && refusal == null)
+                {
+                    refusal = Refusal(store, entry, !beforeSleep && !onExit);
+                    if (refusal == null) required = CustomerQueue.RequiredCustomers(store.storeClientManager);
+                }
+                if (required != null)
+                {
+                    if (mods == null) mods = new List<string>();
+                    string problem = Snapshot.WriteRequired(store, entry, station.dayCounter, required, mods);
+                    if (problem != null)
+                        refusal = QueueRefusal(required, problem, station.dayCounter, Last(store, !beforeSleep && !onExit));
+                }
                 if (refusal != null) return beforeSleep ? Text.SleepNotSaved(refusal) : refusal;
 
                 var queue = new List<StoreClient>();
@@ -521,6 +533,12 @@ namespace F5ForceSave
             }
             catch (Exception e)
             {
+                // SlotKeys restores both sets of keys, including a partially written snapshot.
+                if (Writing == null && required != null)
+                {
+                    refusal = QueueRefusal(required, e.ToString(), station.dayCounter, Last(store, !beforeSleep && !onExit));
+                    return beforeSleep ? Text.SleepNotSaved(refusal) : refusal;
+                }
                 UnityEngine.Debug.LogWarning(F5ForceSaveMod.LogPrefix + "SaveGame threw: " + e);
             }
             finally
@@ -533,6 +551,8 @@ namespace F5ForceSave
 
             if (!accepted) return beforeSleep ? Text.SleepFailed() : Text.Failed();
             saved = true;
+            if (required != null)
+                foreach (var customer in required) customer.Log(station.dayCounter);
             string extra = fallback ? Text.BasicSaved() : cap != null && cap.Excluded > 0 ? Text.SavedRegenerated(cap.Excluded) : "";
             return beforeSleep ? Text.SleepSaved(station.dayCounter, store.storeState, DateTime.Now, extra)
                 : Text.Saved(station.dayCounter, store.storeState, DateTime.Now, counter, waiting) + extra;
@@ -549,11 +569,24 @@ namespace F5ForceSave
             if (store.IsClientPresent() || store.isClientBeingArrested || store.isHandlingShootout)
                 return Text.CustomerPresent(Last(store, withReturnPoint));
 
-            List<int> notStorable = CustomerQueue.PositionsNotStorable(store.storeClientManager);
-            if (notStorable.Count > 0)
-                return Text.QueueNotStorable(notStorable, Last(store, withReturnPoint));
-
             return null;
+        }
+
+        private static string QueueRefusal(List<CustomerQueue.Required> required, string problem, int day, SavePreviewData last)
+        {
+            // A schema or key failure affects every required customer. Otherwise name the ones that failed.
+            bool specific = required.Exists(c => c.Error != null);
+            var waiting = new List<CustomerQueue.Required>();
+            bool feedback = false;
+            foreach (var customer in required)
+            {
+                if (specific && customer.Error == null) continue;
+                customer.Log(day, customer.Error ?? problem);
+                if (customer.Feedback) feedback = true;
+                else waiting.Add(customer);
+            }
+            if (waiting.Count == 0) return Text.FeedbackNotStorable(last);
+            return Text.QueueNotStorable(waiting, feedback ? null : last) + (feedback ? "\n" + Text.FeedbackNotStorable(last) : "");
         }
 
         private static SavePreviewData Last(PlayerStore store, bool wanted)

@@ -1,5 +1,5 @@
 [assembly: System.Reflection.AssemblyTitle("GunsmithExpansion")]
-[assembly: System.Reflection.AssemblyVersion("0.8.12.0")]
+[assembly: System.Reflection.AssemblyVersion("0.8.13.0")]
 
 namespace GunsmithExpansion
 {
@@ -9,7 +9,7 @@ namespace GunsmithExpansion
     {
         internal const string ModId = "GunsmithExpansion";
         internal const string LogPrefix = "[GunsmithExpansion] ";
-        internal static string Version = "0.8.12";
+        internal static string Version = "0.8.13";
 
         private const string ModeKey = "vanilla_replace_only";
         private static bool? startupMode;

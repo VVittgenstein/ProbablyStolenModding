@@ -9,8 +9,8 @@ namespace Moneylending
         internal const int MaxActiveLoans = 8;
         internal const int GraceDays = 2;
 
-        // Pledges (VVittgenstein 2026-11-06, after suigintou's Steam comment): worth 80% to 110% of the loan. Worth 80% they take 5 off the
-        // chance that the borrower does not repay, worth 110% they take 20, in proportion between. The chance never goes below 5.
+        // Pledges worth 80% to 110% of the loan reduce the default chance by 5 to 20 percentage points
+        // in proportion to their value. The default chance never goes below 5%.
         internal const int MinPledgeShare = 80;
         internal const int MaxPledgeShare = 110;
         internal const int MinDefaultChance = 5;
@@ -104,6 +104,8 @@ namespace Moneylending
         // the counter (not owned); they become the player's to hold, marked with the loan's number.
         internal static Loan Make(StoreClient client, Profile p, Request r, int rate, bool raised, bool interestFree, bool atCounter, List<GameItem> pledges)
         {
+            if (!Pledges.Ready(r, pledges))
+                return null;
             PlayerStore store = PlayerStore.Instance;
             if (store.playerCash < r.amount)
             {
@@ -129,7 +131,7 @@ namespace Moneylending
             loan.dayLent = Game.Day;
             loan.dueDay = loan.dayLent + Math.Max(1, r.term);
 
-            // The pledges were put on the counter when the borrower arrived.
+            // Take ownership of the complete set checked before paying the borrower.
             if (pledges != null)
             {
                 var names = new List<string>();
@@ -137,8 +139,6 @@ namespace Moneylending
                 {
                     GeneralHelper.SetItemOwned(pledge, true);
                     Pledges.Mark(pledge, loan.id);
-                    if (!Game.IsInStore(pledge))
-                        continue;
                     names.Add(pledge.name);
                     loan.collateralValue += (int)Math.Max(0, pledge.unitValue);
                     loan.collateralCount++;
@@ -237,7 +237,7 @@ namespace Moneylending
             return Math.Max(MinDefaultChance, Math.Min(85, chance));
         }
 
-        // A smaller share (a loan made before 1.4.0, or pledges that did not all fit on the counter) counts as 80%.
+        // Older saves can contain loans with only part of the pledge. A smaller share still counts as 80%.
         internal static int PledgeReduction(int value, int principal)
         {
             int share = principal > 0 ? (int)(value * 100L / principal) : 0;
@@ -417,7 +417,7 @@ namespace Moneylending
             return Text.Join(log, Text.PledgeKept(names));
         }
 
-        // The fee and the chance of Sawyer's Crew, also Mr. Leung's (VVittgenstein 2026-11-09: "沿用现行数值").
+        // Both collectors use the same fee and chance of success.
         internal static int SawyerFee(Loan loan)
         {
             return Math.Max(30, Game.RoundTo(loan.Outstanding / 4, 5));

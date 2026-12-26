@@ -3,7 +3,7 @@
   <ID>F5ForceSave</ID>
   <Name>F5 存档 F5 Quick Save</Name>
   <Author>dwqadad123</Author>
-  <ModVersion>2.0.0</ModVersion>
+  <ModVersion>2.0.1</ModVersion>
   <Description>在店内按 F5 存档，F7 读取最近的 F5 存档，F8 读取最新存档。可在设置中开启顾客快照。Press F5 to save in the shop, F7 to load the last F5 save and F8 to load the latest save. Customer snapshots are optional. Нажмите F5 для сохранения в магазине, F7 для загрузки последнего сохранения F5 и F8 для загрузки последнего сохранения. Снимки клиентов можно включить в настройках.</Description>
   <GameVersions>
     <Version>1.0.2</Version>

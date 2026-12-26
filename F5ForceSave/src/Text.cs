@@ -428,9 +428,9 @@ namespace F5ForceSave
         // they are created again by identifier after loading, and one that cannot be created does not come back.
         internal static string SavedRegenerated(int count)
         {
-            return T("\n有 " + count + " 位排队顾客的数据无法完整保存。读档时会尝试重新生成这些顾客",
-                "\nIncomplete snapshots for " + count + " waiting customer(s). The game will try to recreate them",
-                "\nНеполные снимки клиентов в очереди (" + count + "). При загрузке игра попробует создать их заново");
+            return T("\n有 " + count + " 位排队顾客的数据无法完整保存。读档时会重新生成，无法生成的不再出现",
+                "\nIncomplete snapshots for " + count + " waiting customer(s). They are recreated on load. Any that can't be recreated won't come back",
+                "\nНеполные снимки клиентов в очереди (" + count + "). При загрузке игра создаст их заново. Те, кого создать не удастся, не вернутся");
         }
 
         // 0.8.0 (plan section 10, text 2): a customer on the chemical feedback list (they come back after a chemical was
@@ -454,13 +454,17 @@ namespace F5ForceSave
             return T("有 Mod 与顾客快照不兼容", "Some mods are incompatible with customer snapshots", "Некоторые моды несовместимы со снимками клиентов");
         }
 
-        internal static string IncompatibleBody(System.Collections.Generic.List<string> names, string url)
+        internal static string IncompatibleBody(System.Collections.Generic.List<string> names, string url, bool saved)
         {
             string zh = string.Join("、", names.ToArray());
             string other = string.Join(", ", names.ToArray());
-            return T("无法保存 " + zh + " 添加的顾客数据。读档时会尝试重新生成受影响的排队顾客。此类顾客在柜台时无法存档。\n\n兼容说明见 F5 存档的创意工坊页面。\n" + url,
-                "Customer data from " + other + " cannot be saved. The game will try to recreate affected waiting customers on load. You cannot save while one is at the counter.\n\nSee the compatibility notes on the F5 Quick Save Workshop page.\n" + url,
-                "Не удалось сохранить данные клиентов из модов " + other + ". При загрузке игра попробует заново создать таких клиентов в очереди. Пока такой клиент у прилавка, сохранить игру нельзя.\n\nСведения о совместимости на странице F5 Quick Save в Мастерской.\n" + url);
+            if (!saved)
+                return T("无法保存 " + zh + " 添加的顾客数据，这次没有存档。请在受影响的顾客离开后再存档。\n\n兼容说明见 F5 存档的创意工坊页面。\n" + url,
+                    "Customer data from " + other + " cannot be saved, so no save was made. Save again after the affected customers have left.\n\nSee the compatibility notes on the F5 Quick Save Workshop page.\n" + url,
+                    "Не удалось сохранить данные клиентов из модов " + other + ", поэтому сохранение не создано. Сохранитесь снова, когда эти клиенты уйдут.\n\nСведения о совместимости на странице F5 Quick Save в Мастерской.\n" + url);
+            return T("无法保存 " + zh + " 添加的顾客数据。读档时会重新生成受影响的排队顾客，无法生成的不再出现。此类顾客在柜台时无法存档。\n\n兼容说明见 F5 存档的创意工坊页面。\n" + url,
+                "Customer data from " + other + " cannot be saved. Affected waiting customers are recreated on load, and any that can't be recreated won't come back. You cannot save while one is at the counter.\n\nSee the compatibility notes on the F5 Quick Save Workshop page.\n" + url,
+                "Не удалось сохранить данные клиентов из модов " + other + ". При загрузке игра создаст таких клиентов в очереди заново. Те, кого создать не удастся, не вернутся. Пока такой клиент у прилавка, сохранить игру нельзя.\n\nСведения о совместимости на странице F5 Quick Save в Мастерской.\n" + url);
         }
 
         internal static string CopyLinkButton()
@@ -525,23 +529,47 @@ namespace F5ForceSave
                 "Снимок не восстановлен. Подробности в Player.log.\nКлиенты создаются заново. Клиент у прилавка вернётся в начало очереди.");
         }
 
-        internal static string QueueNotStorable(List<int> positions, SavePreviewData last)
+        internal static string MissingCustomers(int count)
         {
-            var numbers = new List<string>();
-            foreach (int position in positions)
-                numbers.Add(position.ToString(CultureInfo.InvariantCulture));
-            bool one = positions.Count == 1;
-            if (SaveKey.Trigger == UnityEngine.KeyCode.None)
-                return T("排队的顾客中第 " + string.Join("、", numbers.ToArray()) + " 位的数据无法保存，请在" + (one ? "这位顾客" : "这几位顾客") + "离开后再存档。",
-                    (one ? "Waiting customer no. " : "Waiting customers no. ") + string.Join(", ", numbers.ToArray()) + " can't be stored in the save. Save after they have visited.",
-                    "Нельзя сохранить " + (one ? "клиента в очереди под номером " : "клиентов в очереди под номерами ") + string.Join(", ", numbers.ToArray()) + ". Сохранитесь после " + (one ? "его визита." : "их визитов.")) + ReturnPoint(last);
-            string key = SaveKey.Name();
-            return T("排队的顾客中第 " + string.Join("、", numbers.ToArray()) + " 位的数据无法保存，请在" + (one ? "这位顾客" : "这几位顾客") + "离开后再按 " + key + "。",
-                (one ? "Waiting customer no. " : "Waiting customers no. ") + string.Join(", ", numbers.ToArray()) + " can't be stored in the save. Press " + key + " after "
-                    + (one ? "this customer has" : "these customers have") + " visited.",
-                (one ? "Клиента под номером " : "Клиентов под номерами ") + string.Join(", ", numbers.ToArray()) + " в очереди нельзя сохранить. Нажмите " + key + ", когда "
-                    + (one ? "он побывает" : "они побывают") + " у прилавка.")
-                + ReturnPoint(last);
+            return T("有 " + count + " 位排队顾客没能恢复，详见 Player.log。其余顾客已按种类重新生成。",
+                count + " waiting customer(s) could not be restored. See Player.log. The others were recreated by type.",
+                "Не удалось восстановить клиентов в очереди: " + count + ". Подробности в Player.log. Остальные созданы заново.");
+        }
+
+        internal static string CustomerName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "";
+            if (name.IndexOf('<') >= 0)
+                name = System.Text.RegularExpressions.Regex.Replace(name, "<[^<>]*>|[<>]", "");
+            // The game resolves [g:male|female] only when the customer reaches the counter.
+            if (name.IndexOf('[') >= 0)
+                name = System.Text.RegularExpressions.Regex.Replace(name, @"\[[a-z]+:([^|\]]*)\|[^\]]*\]", "$1");
+            name = name.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (name.Length <= 32) return name;
+            return name.Substring(0, char.IsHighSurrogate(name[31]) ? 31 : 32) + "…";
+        }
+
+        internal static string QueueNotStorable(List<CustomerQueue.Required> customers, SavePreviewData last)
+        {
+            var zh = new List<string>();
+            var other = new List<string>();
+            foreach (var customer in customers)
+            {
+                string n = customer.Position.ToString(CultureInfo.InvariantCulture);
+                string name = customer.Name;
+                zh.Add("第 " + n + " 位" + (name == "" ? "" : "（" + name + "）"));
+                other.Add(n + (name == "" ? "" : " (" + name + ")"));
+            }
+            bool one = customers.Count == 1;
+            string places = string.Join(", ", other.ToArray());
+            string key = SaveKey.Trigger == UnityEngine.KeyCode.None ? null : SaveKey.Name();
+            return T("排队的顾客中" + string.Join("、", zh.ToArray()) + "的数据无法保存，详见 Player.log。请在"
+                    + (one ? "这位顾客" : "这几位顾客") + "离开后再" + (key == null ? "存档。" : "按 " + key + "。"),
+                (one ? "Waiting customer no. " : "Waiting customers no. ") + places + " can't be stored in the save (see Player.log). "
+                    + (key == null ? "Save after they have visited." : "Press " + key + " after " + (one ? "this customer has" : "these customers have") + " visited."),
+                (one ? "Клиента под номером " : "Клиентов под номерами ") + places + " в очереди нельзя сохранить (подробности в Player.log). "
+                    + (key == null ? "Сохранитесь после " + (one ? "его визита." : "их визитов.")
+                        : "Нажмите " + key + ", когда " + (one ? "он побывает" : "они побывают") + " у прилавка.")) + ReturnPoint(last);
         }
 
         internal static string CustomerPresent(SavePreviewData last)

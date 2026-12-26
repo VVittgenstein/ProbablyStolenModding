@@ -12,7 +12,8 @@ namespace F5ForceSave
         // The mods named in a window since the game started.
         private static readonly HashSet<string> named = new HashSet<string>();
 
-        internal static void After(List<string> mods)
+        // saved: false when this save was refused, so nothing is recreated on load.
+        internal static void After(List<string> mods, bool saved)
         {
             if (mods == null || mods.Count == 0)
                 return;
@@ -29,7 +30,7 @@ namespace F5ForceSave
                 names.Add(Plain(DisplayName(id)));
             try
             {
-                Show(names);
+                Show(names, saved);
                 foreach (string id in ids)
                     named.Add(id);
                 Debug.Log(F5ForceSaveMod.LogPrefix + "incompatible mods named in a window: " + string.Join(", ", ids.ToArray()));
@@ -66,7 +67,7 @@ namespace F5ForceSave
             return name.IndexOf('<') < 0 ? name : "<noparse>" + name.Replace("</noparse>", "") + "</noparse>";
         }
 
-        private static void Show(List<string> names)
+        private static void Show(List<string> names, bool saved)
         {
             CustomUIManager manager = CustomUIManager.Instance;
             if (manager == null)
@@ -77,7 +78,7 @@ namespace F5ForceSave
             string layer = StoreUIManager.Instance != null ? "meta" : "menu";
             CustomUIBuilder b = manager.CreateWindow(WindowId, Text.IncompatibleTitle(), layer);
             b.SetSize(860f, 420f).Center().SetCloseOnEscape(true);
-            b.AddLabel(Text.IncompatibleBody(names, WorkshopPage), "body");
+            b.AddLabel(Text.IncompatibleBody(names, WorkshopPage, saved), "body");
             if (b.Last != null && b.Last.text != null)
                 b.Last.text.enableWordWrapping = true;
             b.Last.SetPreferredSize(800f, 260f);

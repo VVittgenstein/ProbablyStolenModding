@@ -9,6 +9,7 @@ namespace F5ForceSave
     {
         private static string pendingNotice;
         private static List<string> pendingMods;
+        private static bool pendingSaved;
         private static int pendingDay = -1;
 
         internal static void BeforeNight()
@@ -30,6 +31,7 @@ namespace F5ForceSave
                 }
                 pendingNotice = message;
                 pendingMods = mods;
+                pendingSaved = saved;
                 pendingDay = StoreStation.Instance != null ? StoreStation.Instance.dayCounter : -1;
                 UnityEngine.Debug.Log(F5ForceSaveMod.LogPrefix + (saved ? "saved before sleeping: " : "not saved before sleeping: ") + message);
             }
@@ -58,7 +60,7 @@ namespace F5ForceSave
                     return;
                 ui.Notify(notice, "default");
                 if (mods != null)
-                    IncompatibleNotice.After(mods);
+                    IncompatibleNotice.After(mods, pendingSaved);
             }
             catch (Exception e)
             {

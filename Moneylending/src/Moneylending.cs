@@ -1,7 +1,7 @@
 using System;
 
 [assembly: System.Reflection.AssemblyTitle("Moneylending")]
-[assembly: System.Reflection.AssemblyVersion("1.6.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.6.2.0")]
 
 namespace Moneylending
 {
@@ -205,9 +205,7 @@ namespace Moneylending
             get { return PlayerStore.Instance != null ? PlayerStore.Instance.playerCash : 0; }
         }
 
-        // The game 1.0.0.12 (buildid 26496118) lets the player shoot Sawyer dead (StoreClientListStory.SetupSawyer); the
-        // game then sets StoreClientData.isSawyerDead and stops sending him. 1.4.1: this mod stops sending him too
-        // (VVittgenstein 2026-11-07); 1.6.0: Mr. Leung collects in his place (Collector).
+        // When the game sets the death flag, the independent collector takes over future visits (Collector).
         internal static bool SawyerDead
         {
             get

@@ -3,10 +3,8 @@ using UnityEngine;
 
 namespace Moneylending
 {
-    // Collecting a defaulted loan for a fee. Sawyer's Crew does it while Sawyer lives. Once the player has shot him dead
-    // (the game 1.0.0.12, StoreClientData.isSawyerDead), Mr. Leung, an independent debt collector, comes instead
-    // (current/archive/T-012, current/T-037). His fee, his chance and the night's result are those of Sawyer's Crew
-    // (VVittgenstein 2026-11-09: "沿用现行数值"); the visitor, his words and the records name the one who was paid.
+    // An independent collector takes over from the crew after its leader dies (StoreClientData.isSawyerDead).
+    // Both use the same fee, success chance and night settlement. The dialogue and ledger identify the collector.
     //
     // A loan's collector fields keep their names from before 1.6.0 (Loan.sawyerDay, sawyerOffered, sawyerHiredDay,
     // sawyerFee), so older saves are read as they were; they hold the visit of either collector, and Loan.collector
@@ -17,15 +15,14 @@ namespace Moneylending
         internal const string Sawyer = "sawyer";
         internal const string Leung = "leung";
 
-        // Textures/Items/moneylending_collector.png, the portrait adopted on 2026-11-20 (current/archive/T-036).
+        // Portrait loaded from Textures/Items/moneylending_collector.png.
         internal const string Portrait = "moneylending_collector";
 
         // The visit day and two more days for a collector who was not received (as since 1.0.0).
         internal const int WindowDays = 3;
 
-        // Loan.legacy. A loan that defaulted after Sawyer's death in an earlier version of the mod has no visit day;
-        // it gets one visit from Mr. Leung, one such loan a day, the earliest default first, from the day after the
-        // save was first loaded with this version (VVittgenstein 2026-11-09: "允许，按这个安排处理旧欠款").
+        // Loan.legacy. Older saves have no visit day for loans that defaulted after the crew leader's death.
+        // Starting the day after the first load, the collector visits for one such loan a day, earliest default first.
         internal const int LegacyNone = 0;
         internal const int LegacyWaiting = 1;
         internal const int LegacyScheduled = 2;
@@ -67,9 +64,7 @@ namespace Moneylending
             return loan.sawyerDay >= day && loan.sawyerDay < WindowStart(loan) + WindowDays;
         }
 
-        // Mr. Leung's opening says one or several by the defaulted loans still pending that he can be hired for, the one
-        // he comes for included (final-strategy/probably-stolen-moneylending.md, "索耶死后的独立讨债人": "开场单复数按
-        // 当前待处理且仍可委托讨债的违约借款计数，包含当前这一笔"), at the first visit and at later ones.
+        // On every visit the opening line counts all pending loans eligible for collection, including this one.
         internal static int PendingCount(int day)
         {
             int n = 0;

@@ -68,7 +68,8 @@ namespace F5ForceSave
             }
             if (ModHelper.HasModData(ModId, QueueKey))
             {
-                var decoded = CustomerQueue.Decode(Get(QueueKey));
+                // Keep an empty ID in the backup so a failed restore counts this customer too.
+                var decoded = CustomerQueue.Decode(Get(QueueKey), keepEmpty: true);
                 if (decoded.Count > 0) queue = decoded;
             }
             return true;
@@ -121,19 +122,52 @@ namespace F5ForceSave
             return manager != null && manager.clientStack != null ? manager.clientStack.Count : 0;
         }
 
-        // Places in the queue (1 = next) of customers that cannot be created again after loading.
-        internal static List<int> PositionsNotStorable(StoreClientManager manager)
+        // A regular save needs the original data of these customers. Keep their positions before
+        // skipping nulls or splitting the line into objects and identifiers.
+        internal sealed class Required
         {
-            var positions = new List<int>();
-            if (manager == null || manager.clientStack == null)
-                return positions;
-            for (int i = 0; i < manager.clientStack.Count; i++)
+            internal StoreClient Client;
+            internal int Position, Total;
+            internal bool Feedback;
+            internal string Name, Error;
+
+            private static string Value(string s)
             {
-                StoreClient client = manager.clientStack[i];
-                if (client != null && !CanCreate(client.identifier))
-                    positions.Add(i + 1);
+                return s == null ? "<null>" : s.Length == 0 ? "<empty>" : "'" + s.Replace('\r', ' ').Replace('\n', ' ') + "'";
             }
-            return positions;
+
+            internal void Log(int day, string problem = null)
+            {
+                string id = Client.identifier;
+                string line = F5ForceSaveMod.LogPrefix + (Feedback ? "chemical feedback" : "waiting") + " customer "
+                    + Position + "/" + Total + " identifier=" + Value(id) + " name=" + Value(Name) + " sourceModId=" + Value(Client.sourceModId);
+                if (problem == null)
+                    UnityEngine.Debug.Log(line + " saved in full");
+                else
+                    UnityEngine.Debug.LogWarning(line + " day=" + day + " factoryKey=" + Value(id == null ? null : FactoryKey(id))
+                        + " customer_snapshot=" + SaveSettings.Snapshots + " refused: " + problem.Replace('\r', ' ').Replace('\n', ' '));
+            }
+        }
+
+        internal static List<Required> RequiredCustomers(StoreClientManager manager)
+        {
+            List<Required> required = null;
+            Collect(ref required, manager?.clientStack, false);
+            Collect(ref required, manager?.chemicalFeedbackStack, true);
+            return required;
+        }
+
+        private static void Collect(ref List<Required> required, List<StoreClient> clients, bool feedback)
+        {
+            if (clients == null) return;
+            for (int i = 0; i < clients.Count; i++)
+            {
+                StoreClient client = clients[i];
+                if (client == null || (!feedback && CanCreate(client.identifier))) continue;
+                if (required == null) required = new List<Required>();
+                required.Add(new Required { Client = client, Position = i + 1, Total = clients.Count,
+                    Feedback = feedback, Name = Text.CustomerName(client.displayName) });
+            }
         }
 
         private static bool CanCreate(string identifier)
@@ -160,6 +194,7 @@ namespace F5ForceSave
 
         private static StoreClient Create(Entry entry)
         {
+            if (string.IsNullOrEmpty(entry.Identifier)) return null;
             string key = FactoryKey(entry.Identifier);
             StoreClient client;
             if (InDictionary(key))
@@ -236,7 +271,7 @@ namespace F5ForceSave
             return string.Join("|", parts.ToArray());
         }
 
-        internal static List<Entry> Decode(string text)
+        internal static List<Entry> Decode(string text, bool keepEmpty = false)
         {
             var entries = new List<Entry>();
             string[] parts = (text ?? "").Split('|');
@@ -248,7 +283,7 @@ namespace F5ForceSave
             for (int i = 1; i < parts.Length; i++)
             {
                 string[] fields = parts[i].Split(';');
-                if (fields.Length < 6 || fields[0].Length == 0)
+                if (fields.Length < 6 || (!keepEmpty && fields[0].Length == 0))
                     continue;
                 int tier;
                 int.TryParse(fields[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out tier);

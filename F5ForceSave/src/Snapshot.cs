@@ -294,6 +294,59 @@ namespace F5ForceSave
             }
         }
 
+        // A regular save stores only customers without a factory and the pending feedback list.
+        // The others have identifier slots by design. Any failure here refuses the entire save.
+        internal static string WriteRequired(PlayerStore store, EmporiumEntry entry, int day, List<CustomerQueue.Required> required, List<string> mods)
+        {
+            if (!SnapshotSupport.Available()) return SnapshotSupport.Error ?? "snapshot field schema unavailable";
+            var adapters = SpecAdapters.Collect();
+            var waiting = WithoutNull(store.storeClientManager.clientStack);
+            var byType = new HashSet<object>(waiting, ReferenceComparer.Instance);
+            var stored = new List<StoreClient>();
+            var feedback = new List<StoreClient>();
+            foreach (var customer in required)
+            {
+                if (customer.Feedback) feedback.Add(customer.Client);
+                else
+                {
+                    stored.Add(customer.Client);
+                    byType.Remove(customer.Client);
+                }
+            }
+            var cap = Write(store, entry, false, DialogNone, waiting, stored, feedback, byType, adapters, null, out var writer);
+            string problem;
+            if (writer.Failures.Count > 0)
+            {
+                // RequiredCustomers lists the queue first, then feedback, in the order written.
+                foreach (var failure in writer.Failures)
+                {
+                    AddMod(mods, failure.Mod);
+                    if (RootIndex(failure.Path, FeedbackRoot, out int i)) i += stored.Count;
+                    else if (!RootIndex(failure.Path, QueueRoot, out i)) continue;
+                    if (i < required.Count && required[i].Error == null) required[i].Error = Describe(failure);
+                }
+                problem = Describe(writer.Failures[0]);
+            }
+            else
+            {
+                var check = new GraphReader(SnapshotContext.Create(adapters, reading: true), true);
+                if (check.Read(cap.Graph))
+                {
+                    WriteKeys(store, cap, day, store.storeState);
+                    return null;
+                }
+                foreach (Assembly a in check.FailedAssemblies) AddMod(mods, ModOf(a));
+                problem = "read-back check: " + string.Join("; ", check.Errors.GetRange(0, Math.Min(10, check.Errors.Count)).ToArray());
+            }
+
+            // A shared object has only one failure path. Check the other customers separately for the notice.
+            foreach (var customer in required)
+                if (customer.Error == null)
+                    ReadsBackAlone(customer.Feedback ? FeedbackRoot : QueueRoot, customer.Client, adapters, null, mods, out customer.Error);
+            LogMods(mods);
+            return problem;
+        }
+
         // One writing of the snapshot without the excluded waiting customers. The roots are written in this order: the
         // stored waiting customers, the feedback customers, the counter group, the line (SlotsRoot); an object shared by
         // several of them belongs to the first that reaches it. Up to 0.7.1 the portraits of CorpPresence visitors followed

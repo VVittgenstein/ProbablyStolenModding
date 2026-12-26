@@ -11,6 +11,75 @@ namespace Moneylending
         internal const string PledgeTag = "MONEYLENDING_PLEDGE";
         internal const string IouTag = "MONEYLENDING_IOU";
 
+        // Keep one slot per requested item, including repeated identifiers. The game destroys a failed placement.
+        // Older dialogues kept only the items that fit, so insert the missing slots in request order.
+        internal static List<GameItem> PlaceMissing(Request r, List<GameItem> pledges = null, bool restored = false)
+        {
+            if (string.IsNullOrEmpty(r.collateralId))
+                return null;
+            if (pledges == null)
+                pledges = new List<GameItem>();
+            string[] ids = Items.SplitIds(r.collateralId);
+            EmporiumEntry entry = EmporiumEntry.Instance;
+            for (int i = 0; i < ids.Length; i++)
+            {
+                if (i == pledges.Count || (pledges.Count < ids.Length && !Missing(pledges[i]) && pledges[i].identifier != ids[i]))
+                    pledges.Insert(i, null);
+                if (restored)
+                    pledges[i] = RestoredItem(entry, ids[i], pledges);
+                GameItem item = pledges[i];
+                if (!Missing(item))
+                {
+                    if (!OnCounter(entry, item) && !GeneralHelper.IsItemOwned(item))
+                        ModHelper.MoveItemToFrontCounter(item);
+                    continue;
+                }
+                item = Items.Spawn(ids[i]);
+                pledges[i] = item != null && PlayerStore.Instance.TryAddDirectSellingItemToTable(item, false, false, true, 0)
+                    ? item : null;
+            }
+            return pledges;
+        }
+
+        private static bool Missing(GameItem item)
+        {
+            return item == null || (item is GameItemElement element && element.IsDestroyed());
+        }
+
+        // When the queue recreates today's borrower by identifier, the counters may already hold the saved items.
+        // A loan offered to a trading customer never uses that customer's goods.
+        private static GameItem RestoredItem(EmporiumEntry entry, string id, List<GameItem> pledges)
+        {
+            foreach (var counter in new[] { entry.frontInvinvElement, entry.backInvinvElement })
+            {
+                foreach (GameItem item in counter.childItems)
+                {
+                    if (!Missing(item) && item.identifier == id && !GeneralHelper.IsItemOwned(item)
+                        && !item.IsTag(PledgeTag) && !pledges.Contains(item))
+                        return item;
+                }
+            }
+            return null;
+        }
+
+        internal static bool Ready(Request r, List<GameItem> pledges)
+        {
+            if (string.IsNullOrEmpty(r.collateralId))
+                return true;
+            string[] ids = Items.SplitIds(r.collateralId);
+            EmporiumEntry entry = EmporiumEntry.Instance;
+            if (entry == null || pledges == null || pledges.Count != ids.Length)
+                return false;
+            for (int i = 0; i < ids.Length; i++)
+            {
+                GameItem item = pledges[i];
+                if (Missing(item) || item.identifier != ids[i] || pledges.IndexOf(item) != i
+                    || !OnCounter(entry, item) || GeneralHelper.IsItemOwned(item))
+                    return false;
+            }
+            return true;
+        }
+
         internal static void Mark(GameItem item, int loanId)
         {
             SetTag(item, PledgeTag, loanId);
